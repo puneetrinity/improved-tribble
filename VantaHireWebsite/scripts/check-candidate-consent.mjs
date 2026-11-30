@@ -27,7 +27,7 @@ export const FROZEN = {
   "server/organization-candidates/processor.ts": "379701feac382b3b42e37e16ff9144adc595244a272e378b519d860b5c11d914",
   "server/organization-candidates/memory-client.ts": "216691b47c39d3b8d54201cecf1b065f5bc55a95d5e5790bf41e8e177922e77b",
   "scripts/check-organization-candidate-intake.mjs": "81a5e0a831e1dca0400ccea00b4d8a11aa881ea0c49a107cad1f77b43efafa14",
-  "vitest.config.ts": "d510e98b459c4bd35d15942156647bd2657822bf3ee925d563559dac71c689ab",
+  "vitest.config.ts": "47b8d87b7c61fd5aca5bde1c0f770f47d477cc01893a8aa9d77e0bfa0eace202",
   "test/setup.ts": "2d54664a38658618b340df1c19a7d1016fb09559f1b10302e47181b752a6ef0f",
   "server/schema-migrations/0000_baseline.sql": "3fd883d6fb45d0c52acc69bff16949185948bb51e5d732f57247f542814aa129",
   "server/schema-migrations/0001_candidate_privacy_flow.sql": "a050e6b3e72a61b1d73c9124ddcd10eb6309f804891412dec9e15288df8c77c8",

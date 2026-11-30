@@ -1,5 +1,7 @@
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import type {Express} from 'express';
+const bridge=vi.hoisted(()=>({initialize:vi.fn(),call:vi.fn()}));
+vi.mock('../jobs-access/bridge',async original=>({...await original<typeof import('../jobs-access/bridge')>(),initializeIssuerBridge:bridge.initialize,issuerCall:bridge.call}));
 const deps=vi.hoisted(()=>({interpret:vi.fn(),interpretRead:vi.fn(),interpretDeliver:vi.fn(),owner:vi.fn(),admit:vi.fn(),readCommand:vi.fn(),readProfile:vi.fn(),readSparkProfile:vi.fn(),readSourceProposal:vi.fn(),consentRead:vi.fn(),resolution:vi.fn(),sourceSnapshot:vi.fn(),lookupAdmit:vi.fn(),lookupStatus:vi.fn(),lookupActor:vi.fn()}));
 vi.mock('./interpretation',async original=>({...await original<typeof import('./interpretation')>(),interpretCandidateText:deps.interpret,interpretationJournal:()=>({})}));
 vi.mock('./source-repository',async original=>({...await original<typeof import('./source-repository')>(),sourceObjectDependencies:()=>({snapshot:deps.sourceSnapshot}),
@@ -30,14 +32,15 @@ const command={schemaVersion:2,idempotencyKey:key,expectedDraftVersion:0,expecte
  action:'save_draft',payload:{profile:{displayName:'Synthetic',headline:'',linkedinUrl:null,currentLocation:null,skills:[],employment:[],education:[],projects:[]}}};
 async function request(path:string,change:Record<string,unknown>={}){
  const req={user:{id:7,authVersion:3,role:'candidate',emailVerified:true,password:'unused'},
- session:{privacyReauthenticatedAt:123,privacyPasswordVersion:'a'.repeat(64)},query:{},params:{id:key},headers:{},csrf:true,is:()=>true,
+ session:{privacyReauthenticatedAt:123,privacyPasswordVersion:'a'.repeat(64)},query:{},params:{id:key},headers:{},ip:'127.0.0.1',csrf:true,is:()=>true,
  rawBody:JSON.stringify(command),...change};
  const res={statusCode:200,body:undefined as any,headers:{} as Record<string,unknown>,setHeader(k:string,v:string){this.headers[k]=v;},
- status(n:number){this.statusCode=n;return this;},json(v:unknown){this.body=v;return this;}};
+ status(n:number){this.statusCode=n;return this;},json(v:unknown){this.body=v;return this;},send(v:unknown){this.body=v;return this;}};
  for(const fn of (chains.get(path)??resumeChains.get(path))!){let next=false;await fn(req,res,()=>{next=true;});if(!next)break;}
  return res;
 }
 beforeEach(()=>{vi.resetAllMocks();vi.stubEnv('CANDIDATE_FOUNDATION_ENABLED','true');vi.stubEnv('CANDIDATE_PROFILE_ENABLED','true');
+ vi.stubEnv('JOBS_MCP_ACCESS_ENABLED','false');
  deps.owner.mockResolvedValue({subjectId:key,bindingId:key,pendingCommands:[],hasMorePendingCommands:false});
  deps.readProfile.mockResolvedValue({schemaVersion:2,draft:null,capabilities:{canConfirm:true,confirmBlockedReason:null},publicationActive:false});
  deps.admit.mockResolvedValue({schemaVersion:2,commandId:key,status:'pending'});
@@ -163,6 +166,9 @@ describe('P0 mounted resume routes',()=>{
  });
 });
 describe('S2 registered owner routes',()=>{
+ const publicJobsRoutes=new Set(['GET /api/candidate/jobs-connect/start','POST /api/internal/jobs-readiness']);
+ const jobsRoutes=[...publicJobsRoutes,'GET /api/candidate/jobs-access',
+  ...['context','approve','connections','disconnect'].map(a=>'POST /api/candidate/jobs-connect/'+a)];
  const enableSpark=()=>{
   for(const flag of ['CANDIDATE_PROFILE_DELIVERY_ENABLED','CANDIDATE_CONSENT_V2_DELIVERY_ENABLED','CANDIDATE_SPARK_ENABLED','CANDIDATE_INTERPRETATION_ENABLED'])vi.stubEnv(flag,'true');
   deps.readSparkProfile.mockResolvedValue({schemaVersion:3,draftVersion:1,profileVersion:0,preferenceVersion:1,
@@ -275,8 +281,22 @@ describe('S2 registered owner routes',()=>{
   expect(deps.owner).not.toHaveBeenCalled();expect(deps.admit).not.toHaveBeenCalled();
  });
  it.each([null,{role:'recruiter',emailVerified:true},{role:'candidate',emailVerified:false}])('requires verified candidate %s',async user=>{
-  enableSpark();
-  for(const path of chains.keys())expect((await request(path,{user})).statusCode).toBe(403);
+  enableSpark();vi.stubEnv('JOBS_MCP_ACCESS_ENABLED','true');
+  // Only these two named public/bridge endpoints are not session-owner routes.
+  // Every pre-existing owner route retains the exact 403 assertion.
+  for(const path of chains.keys())if(!publicJobsRoutes.has(path))expect((await request(path,{user})).statusCode).toBe(403);
+ });
+ it.each(jobsRoutes)('jobs route is explicitly dark before auth: %s',async path=>{
+  enableSpark();expect(chains.has(path)).toBe(true);
+  expect((await request(path,{user:null,query:{subjectId:key},headers:{'content-length':'2'}})).statusCode).toBe(404);
+  expect(bridge.call).not.toHaveBeenCalled();expect(deps.owner).not.toHaveBeenCalled();
+ });
+ it('enumerates all jobs endpoints and verifies public/bridge refusal contracts when enabled',async()=>{
+  expect([...chains.keys()].filter(p=>p.includes('/jobs-')||p==='POST /api/internal/jobs-readiness').sort()).toEqual([...jobsRoutes].sort());
+  enableSpark();vi.stubEnv('JOBS_MCP_ACCESS_ENABLED','true');
+  expect((await request('GET /api/candidate/jobs-connect/start',{query:{subjectId:key}})).statusCode).toBe(400);
+  expect((await request('POST /api/internal/jobs-readiness',{user:null})).statusCode).toBe(503);
+  expect(bridge.call).not.toHaveBeenCalled();expect(deps.owner).not.toHaveBeenCalled();
  });
  it('requires CSRF but permits private draft edits without recent reauthentication',async()=>{
   expect((await request(`POST ${base}/commands`,{csrf:false})).statusCode).toBe(403);
@@ -318,8 +338,8 @@ describe('S2 registered owner routes',()=>{
   expect((await request(`GET ${base}/commands/:id`)).body).toEqual({code:'not_found'});
  });
  it('refuses query identity and bodies on reads',async()=>{
-  enableSpark();
-  for(const path of chains.keys())if(path.startsWith('GET')){
+  enableSpark();vi.stubEnv('JOBS_MCP_ACCESS_ENABLED','true');
+  for(const path of chains.keys())if(path.startsWith('GET')&&!publicJobsRoutes.has(path)){
    expect((await request(path,{query:{subjectId:key}})).statusCode).toBe(400);
    expect((await request(path,{headers:{'content-length':'2'}})).statusCode).toBe(400);
   }
