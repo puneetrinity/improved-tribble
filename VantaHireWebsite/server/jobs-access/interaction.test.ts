@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import type {Express,RequestHandler} from 'express';
-import {registerJobsInteraction} from './interaction';import {signature,authenticate} from './bridge';
+import {registerJobsInteraction} from './interaction';import {signature,authenticate,closeIssuerBridge} from './bridge';
 import type {JobsReadinessDependencies} from './readiness';
 
 function fixture(){
@@ -26,6 +26,26 @@ function fixture(){
  return {call,deps,view,calls,called:()=>called,reads:()=>privacyReads,disable:()=>{enabled=false;}};
 }
 const path='/api/candidate/jobs-connect/';
+test('bad bridge certificate leaves route registration alive and jobs fail closed',async()=>{
+ const names=['URL','KEY','CERT_PEM','KEY_PEM','CA_PEM','CERT_FILE','KEY_FILE','CA_FILE'].map(n=>'JOBS_MCP_BRIDGE_'+n);
+ const before=names.map(n=>process.env[n]);const logs:unknown[][]=[];const log=console.error;
+ const routes=new Map<string,RequestHandler[]>();
+ const app={get:(p:string,...h:RequestHandler[])=>routes.set(p,h),post:(p:string,...h:RequestHandler[])=>routes.set(p,h)};
+ try{
+  closeIssuerBridge();for(const n of names)delete process.env[n];
+  Object.assign(process.env,{JOBS_MCP_BRIDGE_URL:'https://issuer.example',JOBS_MCP_BRIDGE_KEY:'k'.repeat(64),JOBS_MCP_BRIDGE_CERT_PEM:'bad cert',JOBS_MCP_BRIDGE_KEY_PEM:'bad key',JOBS_MCP_BRIDGE_CA_PEM:'bad ca'});
+  console.error=(...args)=>{logs.push(args);};
+  const pass:RequestHandler=(_q,_s,n)=>n();
+  assert.doesNotThrow(()=>registerJobsInteraction(app as unknown as Express,pass,pass,{} as JobsReadinessDependencies,()=>true,async()=>undefined));
+  for(let i=0;i<2;i++){
+   let status=200,next=false;const res={setHeader:()=>{},status:(n:number)=>{status=n;return res;},json:()=>res};
+   await routes.get(path+'start')![0]({} as never,res as never,()=>{next=true;});
+   assert.equal(status,503);assert.equal(next,false);
+  }
+  assert.deepEqual(logs,[['jobs_bridge_configuration_unavailable']]);
+  assert.equal(routes.size,6); // Registration completed despite malformed TLS.
+ }finally{console.error=log;closeIssuerBridge();names.forEach((n,i)=>{if(before[i]===undefined)delete process.env[n];else process.env[n]=before[i];});}
+});
 test('disabled routes and unauthenticated or csrf-less approval never call issuer',async()=>{
  const f=fixture();assert.equal((await f.call('POST',path+'approve',{interaction:'test-id'},{user:undefined})).status,401);
  assert.equal((await f.call('POST',path+'approve',{interaction:'test-id'},{headers:{}})).status,403);

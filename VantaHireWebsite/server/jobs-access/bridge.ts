@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual,randomBytes} from 'node:crypto';
 import {request,Agent} from 'node:https';
 import {readFileSync} from 'node:fs';
 import {createSecureContext} from 'node:tls';
+import type {Socket} from 'node:net';
 export function signature(key:string,path:string,stamp:string,body:string,audience:string,nonce:string){
  if(Buffer.byteLength(key)<32)throw Error('bridge_key_required');
  if(!/^https:\/\/[^/]+$/.test(audience)||!/^[a-f0-9]{48}$/.test(nonce))throw Error('invalid_bridge_target');
@@ -27,8 +28,11 @@ export function initializeIssuerBridge(){
   if(bytes.length>65536||!bytes.length)throw Error('bridge_mtls_required');return bytes;
  };
  const tls={cert:material('CERT'),key:material('KEY'),ca:material('CA'),rejectUnauthorized:true};
- createSecureContext(tls); // Refuse malformed certificates/keys during startup.
+ createSecureContext(tls); // Caller isolates configuration failures to jobs routes.
  const agent=new Agent({...tls,keepAlive:true,maxSockets:16,maxFreeSockets:8,timeout:1000});
+ // Registered after Agent's own free listener; shorten idle lifetime below
+ // ingress keepalive. Never retry a potentially committed POST on reset.
+ agent.on('free',(socket:Socket)=>socket.setTimeout(500));
  connection={root,key,agent};return connection;
 }
 export async function issuerCall(path:string,value:unknown){
@@ -44,6 +48,7 @@ export async function issuerCall(path:string,value:unknown){
    response.on('data',(part:Buffer)=>{size+=part.length;if(size>8192){response.destroy();reject(Error('invalid_response'));}else parts.push(part);});
    response.on('error',()=>reject(Error('issuer_unavailable')));
    response.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')));}catch{reject(Error('invalid_response'));}});
-  });r.on('error',()=>reject(Error('issuer_unavailable')));r.end(body);
+  });r.on('socket',socket=>socket.setTimeout(1000));
+  r.on('error',()=>reject(Error('issuer_unavailable')));r.end(body);
  });
 }

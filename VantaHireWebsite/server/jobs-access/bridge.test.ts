@@ -41,6 +41,10 @@ test('real HTTPS bridge: client certificate, signed request, bounded reply and n
   // Repeated calls use cached TLS material, not sync disk/environment reads.
   process.env.JOBS_MCP_BRIDGE_CERT_PEM='invalid after startup';
   assert.deepEqual(await issuerCall('/internal/connections',{}),{accepted:true});
+  const beforeIdle=handshakes,beforeCalls=calls;
+  await new Promise(r=>setTimeout(r,800));
+  assert.deepEqual(await issuerCall('/internal/connections',{}),{accepted:true});
+  assert.equal(handshakes,beforeIdle+1);assert.equal(calls,beforeCalls+1);
  }finally{
   closeIssuerBridge();
   server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));

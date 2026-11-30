@@ -8,10 +8,21 @@ const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,12
 const escaped=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export function registerJobsInteraction(app:Express,verified:RequestHandler,csrf:RequestHandler,deps:JobsReadinessDependencies,
  enabled:()=>boolean,account:(id:number)=>Promise<Account|undefined>,call=issuerCall){
- if(call===issuerCall&&enabled())initializeIssuerBridge();
+ // Fail jobs access closed, not the entire website. Cache failed initialization
+ // too: certificate rotation/recovery requires a restart, not repeated disk IO.
+ let bridgeReady:boolean|undefined;
+ const ready=()=>{
+  if(call!==issuerCall)return true;
+  if(bridgeReady!==undefined)return bridgeReady;
+  try{initializeIssuerBridge();bridgeReady=true;}
+  catch{bridgeReady=false;console.error('jobs_bridge_configuration_unavailable');}
+  return bridgeReady;
+ };
+ if(enabled())ready();
  const starts=new Map<string,{until:number;count:number}>();
  const guard:RequestHandler=(_req,res,next)=>{res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
-  if(!enabled()){res.status(404).json({code:'not_found'});return;}next();};
+  if(!enabled()){res.status(404).json({code:'not_found'});return;}
+  if(!ready()){res.status(503).json({code:'authority_unavailable'});return;}next();};
  app.post('/api/internal/jobs-readiness',guard,async(req,res)=>{
   try{
    const key=process.env.JOBS_MCP_BRIDGE_KEY;if(!key)throw Error('disabled');const raw=(req as typeof req & {rawBody?:string}).rawBody;
