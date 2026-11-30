@@ -29,14 +29,14 @@ export function initializeIssuerBridge(){
  };
  const tls={cert:material('CERT'),key:material('KEY'),ca:material('CA'),rejectUnauthorized:true};
  createSecureContext(tls); // Caller isolates configuration failures to jobs routes.
- const agent=new Agent({...tls,keepAlive:true,maxSockets:16,maxFreeSockets:8,timeout:5000});
+ const agent=new Agent({...tls,keepAlive:true,maxSockets:16,maxFreeSockets:8,timeout:10000});
  // Registered after Agent's own free listener; shorten idle lifetime below
  // ingress keepalive. Never retry a potentially committed POST on reset.
  agent.on('free',(socket:Socket)=>socket.setTimeout(500));
  connection={root,key,agent};return connection;
 }
 export async function issuerCall(path:string,value:unknown){
- const timeout=path==='/internal/approve'?5000:2500;
+ const timeout=path==='/internal/approve'?10000:5000;
  const {root,key,agent}=initializeIssuerBridge(),url=new URL(path,root);
  if(url.origin!==root.origin)throw Error('invalid_issuer');
  const body=JSON.stringify(value),stamp=String(Date.now()),nonce=randomBytes(24).toString('hex');if(Buffer.byteLength(body)>8192)throw Error('invalid_request');

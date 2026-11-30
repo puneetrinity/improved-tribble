@@ -20,7 +20,7 @@ test('real HTTPS bridge: client certificate, signed request, bounded reply and n
   try{authenticate(secret,req.url!,req.headers['x-jobs-time'],Buffer.concat(parts).toString(),req.headers['x-jobs-signature'],origin,req.headers['x-jobs-nonce']);}
   catch{res.writeHead(400);res.end();return;}
   if(mode==='redirect'){res.writeHead(302,{Location:origin+'/elsewhere'});res.end();return;}
-  if(mode==='slow')await new Promise(r=>setTimeout(r,1500));
+  if(mode==='slow')await new Promise(r=>setTimeout(r,5500));
   res.writeHead(200,{'Content-Type':'application/json'});res.end(mode==='large'?'x'.repeat(8193):'{"accepted":true}');
  });
  server.on('secureConnection',()=>handshakes++);
