@@ -45,19 +45,60 @@ export function registerJobsInteraction(app:Express,verified:RequestHandler,csrf
    const uid=req.query.interaction;if(!validId(uid)||Object.keys(req.query).length!==1)throw Error('invalid_request');
    const info=await call('/internal/describe',{interaction:uid});if(typeof info.client_name!=='string'||info.client_name.length>200)throw Error('invalid_client');
    const nonce=randomBytes(24).toString('base64url');
-   res.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
-   res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connect Ealana jobs</title>
-<style>body{margin:0;background:#f8fafc;color:#172033;font:16px/1.6 system-ui,sans-serif}main{box-sizing:border-box;max-width:42rem;margin:5vh auto;padding:clamp(1.25rem,5vw,3rem);background:white;border:1px solid #dce2ea;border-radius:16px}h1{font-size:clamp(1.5rem,5vw,2rem);line-height:1.25}a{color:#245fc2;text-underline-offset:3px}button{font:inherit;min-height:44px;padding:10px 18px;margin:4px 8px 4px 0;border:1px solid #b8c2d1;border-radius:8px;background:white;cursor:pointer}#approve{background:#245fc2;color:white;border-color:#245fc2}button:disabled{opacity:.55;cursor:not-allowed}a:focus-visible,button:focus-visible{outline:3px solid #729fe9;outline-offset:3px}#status{padding:12px;background:#f1f5f9;border-radius:8px}</style>
-<main><p><strong>ealana</strong> · Jobs connection</p><h1>Connect ${escaped(info.client_name)} to Ealana jobs</h1><p>This assistant can search and read public jobs. It cannot read your candidate profile or apply for you. Access is free.</p>
-<p>Your searches and returned job details go to your assistant provider under its own privacy policy. Disconnecting does not delete its conversation history.</p>
-<p><a href="/candidate-auth#signin" target="_blank" rel="noopener">Sign in or create an account</a> · <a href="/candidate-setup" target="_blank" rel="noopener">Finish onboarding</a>. Return to this tab afterwards.</p>
-<p id="status" role="status" aria-live="polite">Check your account before connecting.</p><button id="check">Check account</button> <button id="approve" disabled>Allow read-only jobs access</button>
+   res.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+   const client=escaped(info.client_name);
+   res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect your assistant · ealana spark</title>
+<style>
+@font-face{font-family:'DM Sans';src:url('/fonts/dm-sans-latin.woff2') format('woff2');font-weight:100 900;font-display:swap}
+@font-face{font-family:'Outfit';src:url('/fonts/outfit-latin.woff2') format('woff2');font-weight:100 900;font-display:swap}
+@font-face{font-family:'Henny Penny';src:url('/fonts/henny-penny-latin.woff2') format('woff2');font-display:swap}
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#09090b;font:16px/1.6 'DM Sans',system-ui,sans-serif}
+header{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid #e4e4e7;background:#fff}header img{height:32px;width:auto;display:block}
+.pill{margin-left:10px;border-radius:6px;background:#F25C2E;color:#fff;font:400 17px/1.25 'Henny Penny',cursive;padding:2px 10px 4px}
+.wrap{background:#fafafa;min-height:calc(100vh - 57px);padding:24px 16px 48px}
+main{max-width:40rem;margin:0 auto;background:#fff;border:1px solid #e4e4e7;border-radius:16px;overflow:hidden}
+.top{padding:28px 24px 22px;border-bottom:1px solid #e4e4e7}h1{font:600 clamp(1.4rem,5vw,1.6rem)/1.25 'Outfit',sans-serif;margin:0 0 8px;overflow-wrap:anywhere}.lede{color:#52525b;margin:0}
+.body{padding:22px 24px;background:#fafafa}.eyebrow{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#52525b;margin:0 0 10px;overflow-wrap:anywhere}
+.group{list-style:none;margin:0 0 22px;padding:0;background:#fff;border:1px solid #e4e4e7;border-radius:12px}.group li{display:flex;gap:14px;padding:14px 16px}.group li+li{border-top:1px solid #e4e4e7}
+.tile{flex:none;width:36px;height:36px;border-radius:8px;background:#FEF0EA;color:#C2410C;display:grid;place-items:center}.tile.no{background:#f4f4f5;color:#52525b}
+.tile svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.group strong{display:block;font:500 16px/1.4 'Outfit',sans-serif}.group span{color:#52525b;font-size:14.5px;line-height:1.55}.note{color:#52525b;font-size:14.5px;margin:0}
+.foot{padding:20px 24px 24px;border-top:1px solid #e4e4e7}#status{margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#f4f4f5;font-size:15px;overflow-wrap:anywhere}#status.ok{background:#FEF0EA;color:#7c2d12}
+.links{font-size:14.5px;color:#52525b;margin:0 0 16px}a{color:#09090b;text-underline-offset:3px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}
+button{font:500 15px/1 'DM Sans',system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid #d4d4d8;background:#fff;color:#09090b;cursor:pointer;transition:background-color .2s,opacity .2s}
+button:hover{background:#f4f4f5}#approve{background:#14003D;border-color:#14003D;color:#f8fafc}#approve:hover{background:#24105a}button:disabled{opacity:.5;cursor:not-allowed}
+a:focus-visible,button:focus-visible{outline:3px solid #F25C2E;outline-offset:3px}
+@media(min-width:768px){header{padding:12px 32px}.wrap{padding:40px 32px 64px}.top{padding:36px 32px 26px}.body{padding:26px 32px}.foot{padding:22px 32px 28px}}
+@media(max-width:420px){.actions button{flex:1 1 100%}}@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<header><img src="/ealana-logo.svg" alt="ealana" width="83" height="32"><span class="pill">spark</span></header>
+<div class="wrap"><main>
+<div class="top"><h1>Connect ${client} to your ealana jobs</h1><p class="lede">${client} is asking to search ealana jobs for you. It gets read-only access to public job listings, nothing else. It's free.</p></div>
+<div class="body">
+<p class="eyebrow">What ${client} can do</p>
+<ul class="group">
+<li><div class="tile" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div><div><strong>Search jobs</strong><span>Find open jobs on ealana by role, skills and location when you ask.</span></div></li>
+<li><div class="tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div><div><strong>Read job details</strong><span>Open a job's full description and the link to apply.</span></div></li>
+</ul>
+<p class="eyebrow">What it can't do</p>
+<ul class="group">
+<li><div class="tile no" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0M3 3l18 18"/></svg></div><div><strong>See your profile or résumé</strong><span>Your spark profile, preferences and résumé are not shared.</span></div></li>
+<li><div class="tile no" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M3 3l18 18"/></svg></div><div><strong>Apply or contact anyone for you</strong><span>You stay in control. Applying still happens on the employer's page.</span></div></li>
+</ul>
+<p class="note">Your searches and the jobs returned go to your assistant's provider under its own privacy policy. You can disconnect at any time from <strong>Find jobs</strong> in spark; that doesn't delete the assistant's conversation history.</p>
+</div>
+<div class="foot">
+<p id="status" role="status" aria-live="polite">Check your account before connecting.</p>
+<p class="links"><a href="/candidate-auth#signin" target="_blank" rel="noopener">Sign in or create an account</a> · <a href="/candidate-setup" target="_blank" rel="noopener">Finish onboarding</a>. Come back to this tab afterwards.</p>
+<div class="actions"><button id="check">Check account</button><button id="approve" disabled>Allow read-only jobs access</button></div>
+</div>
 <script nonce="${nonce}">
 const uid=${JSON.stringify(uid)};const status=document.getElementById('status'),approve=document.getElementById('approve');
 async function post(action){const c=await fetch('/api/csrf-token',{cache:'no-store'});if(!c.ok)throw Error();const {token}=await c.json();const r=await fetch('/api/candidate/jobs-connect/'+action,{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':token},body:JSON.stringify({interaction:uid})});if(!r.ok)throw Error();return r.json();}
-document.getElementById('check').onclick=async()=>{approve.disabled=true;try{const r=await post('context');status.textContent='Signed in as '+r.account+'. '+(r.eligible?'Ready to connect.':'Complete onboarding, then check again.');approve.disabled=!r.eligible;}catch{status.textContent='Sign in, finish onboarding and check again. If this request expired, restart from your assistant.';}};
-approve.onclick=async()=>{approve.disabled=true;try{const r=await post('approve');window.location.assign(r.resume);}catch{status.textContent='Connection could not complete. Restart from your assistant.';}};
-</script></main></html>`);
+document.getElementById('check').onclick=async()=>{approve.disabled=true;try{const r=await post('context');status.className=r.eligible?'ok':'';status.textContent='Signed in as '+r.account+'. '+(r.eligible?'Ready to connect.':'Complete onboarding, then check again.');approve.disabled=!r.eligible;}catch{status.className='';status.textContent='Sign in, finish onboarding and check again. If this request expired, restart from your assistant.';}};
+approve.onclick=async()=>{approve.disabled=true;status.className='';status.textContent='Connecting…';try{const r=await post('approve');window.location.assign(r.resume);}catch{status.textContent='Connection could not complete. Restart from your assistant.';}};
+</script></main></div></html>`);
   }catch{res.status(400).send('Connection unavailable or expired. Restart from your assistant.');}
  });
  for(const action of ['context','approve','connections','disconnect'] as const){
