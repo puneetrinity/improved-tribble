@@ -29,26 +29,27 @@ export function initializeIssuerBridge(){
  };
  const tls={cert:material('CERT'),key:material('KEY'),ca:material('CA'),rejectUnauthorized:true};
  createSecureContext(tls); // Caller isolates configuration failures to jobs routes.
- const agent=new Agent({...tls,keepAlive:true,maxSockets:16,maxFreeSockets:8,timeout:1000});
+ const agent=new Agent({...tls,keepAlive:true,maxSockets:16,maxFreeSockets:8,timeout:5000});
  // Registered after Agent's own free listener; shorten idle lifetime below
  // ingress keepalive. Never retry a potentially committed POST on reset.
  agent.on('free',(socket:Socket)=>socket.setTimeout(500));
  connection={root,key,agent};return connection;
 }
 export async function issuerCall(path:string,value:unknown){
+ const timeout=path==='/internal/approve'?5000:2500;
  const {root,key,agent}=initializeIssuerBridge(),url=new URL(path,root);
  if(url.origin!==root.origin)throw Error('invalid_issuer');
  const body=JSON.stringify(value),stamp=String(Date.now()),nonce=randomBytes(24).toString('hex');if(Buffer.byteLength(body)>8192)throw Error('invalid_request');
  return new Promise<Record<string,unknown>>((resolve,reject)=>{
   const r=request(url,{method:'POST',agent,
-   signal:AbortSignal.timeout(1000),headers:{'content-type':'application/json','content-length':Buffer.byteLength(body),
+   signal:AbortSignal.timeout(timeout),headers:{'content-type':'application/json','content-length':Buffer.byteLength(body),
     'x-jobs-time':stamp,'x-jobs-nonce':nonce,'x-jobs-signature':signature(key,path,stamp,body,root.origin,nonce)}},response=>{
    if(response.statusCode!==200){response.destroy();reject(Error('issuer_unavailable'));return;}
    let size=0;const parts:Buffer[]=[];
    response.on('data',(part:Buffer)=>{size+=part.length;if(size>8192){response.destroy();reject(Error('invalid_response'));}else parts.push(part);});
    response.on('error',()=>reject(Error('issuer_unavailable')));
    response.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')));}catch{reject(Error('invalid_response'));}});
-  });r.on('socket',socket=>socket.setTimeout(1000));
+  });r.on('socket',socket=>socket.setTimeout(timeout));
   r.on('error',()=>reject(Error('issuer_unavailable')));r.end(body);
  });
 }
