@@ -2,6 +2,8 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import type {Express,RequestHandler} from 'express';
 import {registerJobsInteraction} from './interaction';import {signature,authenticate,closeIssuerBridge} from './bridge';
 import type {JobsReadinessDependencies} from './readiness';
+import {profileRepository} from '../candidate-product/profile-repository';
+import type {FoundationDb} from '../candidate-product/repository';
 
 function fixture(){
  const routes=new Map<string,RequestHandler[]>();let called=0;let privacyReads=0;
@@ -26,6 +28,40 @@ function fixture(){
  return {call,deps,view,calls,called:()=>called,reads:()=>privacyReads,disable:()=>{enabled=false;}};
 }
 const path='/api/candidate/jobs-connect/';
+test('issuer finish actor passes the real strict owner repository without forwarding subject',async()=>{
+ const f=fixture(),endpoint='/api/internal/jobs-readiness',key='k'.repeat(64),origin='https://website.example';
+ const body={userId:1,authVersion:2,subject:'issuer-subject-not-an-authority-input'};
+ const owner={subjectId:'11111111-1111-4111-8111-111111111111',bindingId:'22222222-2222-4222-8222-222222222222',pendingCommands:[],hasMorePendingCommands:false};
+ let queries=0,privacy=0;
+ const repo=profileRepository({query:async(sql:string,args:unknown[])=>{
+  queries++;assert.match(sql,/flow_candidate_profile_owner_read/);assert.deepEqual(args,[1,2]);return {rows:[{result:owner}]};
+ }} as unknown as FoundationDb,async id=>{assert.equal(id,1);privacy++;});
+ f.deps.owner=repo.owner;
+ const oldKey=process.env.JOBS_MCP_BRIDGE_KEY,oldOrigin=process.env.JOBS_MCP_WEBSITE_URL;
+ process.env.JOBS_MCP_BRIDGE_KEY=key;process.env.JOBS_MCP_WEBSITE_URL=origin;
+ try{
+  // Prove this uses the actual strict schema, not a permissive owner mock.
+  await assert.rejects(repo.owner(body));assert.equal(queries,0);assert.equal(privacy,0);
+  const stamp=String(Date.now()),nonce='d'.repeat(48);
+  const headers={'x-jobs-time':stamp,'x-jobs-nonce':nonce,'x-jobs-signature':signature(key,endpoint,stamp,JSON.stringify(body),origin,nonce)};
+  const r=await f.call('POST',endpoint,body,{headers});assert.equal(r.status,200);
+  assert.deepEqual(r.result,{subject:owner.subjectId,auth_generation:'2',eligible:true,reason:'ready'});
+  assert.equal(queries,2);assert.equal(privacy,2);
+  const log=console.error,logs:unknown[]=[];
+  try{
+   console.error=value=>{logs.push(value);};
+   f.deps.owner=async()=>{throw Error('secret-profile-and-subject');};
+   const nonce2='e'.repeat(48);
+   const failed=await f.call('POST',endpoint,body,{headers:{...headers,'x-jobs-nonce':nonce2,
+    'x-jobs-signature':signature(key,endpoint,stamp,JSON.stringify(body),origin,nonce2)}});
+   assert.equal(failed.status,503);assert.deepEqual(failed.result,{code:'authority_unavailable'});
+   assert.deepEqual(logs,[JSON.stringify({event:'jobs_readiness_failed',stage:'profile'})]);
+  }finally{console.error=log;}
+ }finally{
+  if(oldKey===undefined)delete process.env.JOBS_MCP_BRIDGE_KEY;else process.env.JOBS_MCP_BRIDGE_KEY=oldKey;
+  if(oldOrigin===undefined)delete process.env.JOBS_MCP_WEBSITE_URL;else process.env.JOBS_MCP_WEBSITE_URL=oldOrigin;
+ }
+});
 test('bad bridge certificate leaves route registration alive and jobs fail closed',async()=>{
  const names=['URL','KEY','CERT_PEM','KEY_PEM','CA_PEM','CERT_FILE','KEY_FILE','CA_FILE'].map(n=>'JOBS_MCP_BRIDGE_'+n);
  const before=names.map(n=>process.env[n]);const logs:unknown[][]=[];const log=console.error;
