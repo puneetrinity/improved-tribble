@@ -24,15 +24,22 @@ export function registerJobsInteraction(app:Express,verified:RequestHandler,csrf
   if(!enabled()){res.status(404).json({code:'not_found'});return;}
   if(!ready()){res.status(503).json({code:'authority_unavailable'});return;}next();};
  app.post('/api/internal/jobs-readiness',guard,async(req,res)=>{
+  let stage='authentication';
   try{
    const key=process.env.JOBS_MCP_BRIDGE_KEY;if(!key)throw Error('disabled');const raw=(req as typeof req & {rawBody?:string}).rawBody;
    const origin=process.env.JOBS_MCP_WEBSITE_URL,nonce=req.headers['x-jobs-nonce'];
    if(!origin||typeof raw!=='string'||Buffer.byteLength(raw)>8192)throw Error('invalid_request');authenticate(key,req.path,req.headers['x-jobs-time'],raw,req.headers['x-jobs-signature'],origin,nonce);
-   const claimed=await call('/internal/readiness-replay',{nonce});if(claimed.accepted!==true)throw Error('replay');
+   stage='nonce';const claimed=await call('/internal/readiness-replay',{nonce});if(claimed.accepted!==true)throw Error('replay');
+   stage='actor';
    const a=req.body;if(!a||Object.keys(a).some(k=>!['userId','authVersion','subject'].includes(k))||!Number.isSafeInteger(a.userId)||a.userId<1||!Number.isSafeInteger(a.authVersion))throw Error('invalid_actor');
-   const u=await account(a.userId);if(!u||u.role!=='candidate'||u.emailVerified!==true||u.authVersion!==a.authVersion)throw Error('account_restricted');
-   res.json(await jobsReadiness(a,deps));
-  }catch{res.status(503).json({code:'authority_unavailable'});}
+   stage='account';const u=await account(a.userId);if(!u||u.role!=='candidate'||u.emailVerified!==true||u.authVersion!==a.authVersion)throw Error('account_restricted');
+   // Issuer actors also carry subject. It is not a profile authority input:
+   // derive the current subject through the strict owner repository instead.
+   stage='profile';res.json(await jobsReadiness({userId:a.userId,authVersion:a.authVersion},deps));
+  }catch{
+   console.error(JSON.stringify({event:'jobs_readiness_failed',stage}));
+   res.status(503).json({code:'authority_unavailable'});
+  }
  });
  app.get('/api/candidate/jobs-connect/start',guard,async(req,res)=>{
   try{
