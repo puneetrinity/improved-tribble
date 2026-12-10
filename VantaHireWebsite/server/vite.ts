@@ -365,6 +365,13 @@ function upsertLinkRel(html: string, rel: string, href: string): string {
   return html.replace('</head>', `${tag}\n</head>`);
 }
 
+// The template carries the homepage's canonical. A page that is not the homepage and has no
+// canonical of its own must not inherit it, or crawlers are told the homepage is the real page.
+function removeLinkRel(html: string, rel: string): string {
+  const escapedRel = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return html.replace(new RegExp(`\\s*<link\\s+[^>]*rel=["']${escapedRel}["'][^>]*>`, 'gi'), '');
+}
+
 function upsertTitle(html: string, title: string): string {
   const tag = `<title>${escapeHtmlText(title)}</title>`;
   if (/<title>.*<\/title>/i.test(html)) {
@@ -765,6 +772,13 @@ export async function serveStatic(app: Express) {
     return false;
   }
 
+  // Public pages that may reach the fallback: marketing pages (after a render error) and the
+  // public job and recruiter pages. Everything else known here is a sign-in or application page.
+  function isPublicContentRoute(path: string): boolean {
+    return Object.prototype.hasOwnProperty.call(MARKETING_PAGES, path)
+      || /^\/jobs\/[^/]+/.test(path) || /^\/recruiters\/[^/]+/.test(path);
+  }
+
   // fall through to index.html if the file doesn't exist
   app.use("*", async (req, res) => {
     // Use originalUrl (not req.path which may be '/' in app.use('*') context)
@@ -782,7 +796,12 @@ export async function serveStatic(app: Express) {
       html = upsertTitle(html, 'Page Not Found | ealana');
       html = upsertMetaTag(html, 'name', 'description', 'This page does not exist or has moved.');
       html = upsertMetaTag(html, 'name', 'robots', 'noindex, nofollow');
+    } else if (!isPublicContentRoute(routePath)) {
+      // Sign-in pages and the application shell are not search results.
+      html = upsertMetaTag(html, 'name', 'robots', 'noindex, nofollow');
     }
+    // Nothing served from this fallback is the homepage (it has its own handler above).
+    html = removeLinkRel(html, 'canonical');
     res.status(statusCode).setHeader('Content-Type', 'text/html').send(html);
   });
 }

@@ -84,6 +84,22 @@ describe('built public job HTML and client projections', () => {
     expect(missing.status).toBe(404); expect(missing.text).toContain('noindex, nofollow');
     expect(missing.text).toContain('Page Not Found');
   });
+  it('never lets a missing page or an application page inherit the homepage canonical', async () => {
+    const missing = await request(app).get('/this-page-does-not-exist');
+    expect(missing.text).not.toContain('rel="canonical"');
+    for (const path of ['/recruiter-auth', '/candidate-auth', '/recruiter-dashboard', '/org/settings']) {
+      const res = await request(app).get(path);
+      expect(res.status).toBe(200);
+      expect(res.text).not.toContain('rel="canonical"');
+      expect(res.text).toContain('noindex, nofollow');
+    }
+    const home = await request(app).get('/');
+    expect(home.text).toContain('<link rel="canonical" href="https://ealana.com/" />');
+    expect(home.text).not.toContain('noindex');
+    const publicProfile = await request(app).get('/recruiters/some-recruiter');
+    expect(publicProfile.text).not.toContain('rel="canonical"');
+    expect(publicProfile.text).not.toContain('noindex');
+  });
   it('preserves static sitemap URLs without fictional modification dates', () => {
     const xml = readFileSync(resolve('client/public/sitemap.xml'), 'utf8');
     expect(xml).not.toContain('<lastmod>'); expect(xml).toContain('https://ealana.com/');
