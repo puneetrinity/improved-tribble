@@ -65,6 +65,8 @@ type Props = {
   /** The profile page (CareerProfilePanel) and, once matching is live, recommendations. */
   profile: ReactNode;
   assistantAccess?: ReactNode;
+  /** One optional question for this page. The résumé reminder goes first: never two asks at once. */
+  question?: ReactNode;
   recommendations?: ReactNode;
   onSignOut: () => void;
 };
@@ -72,6 +74,8 @@ type Props = {
 const NAV: { key: Exclude<PortalSection, "privacy">; label: string; icon: typeof Search }[] = [
   { key: "find", label: "Find jobs", icon: Search }, { key: "jobs", label: "My jobs", icon: ClipboardList }, { key: "profile", label: "My profile", icon: UserRound },
 ];
+
+export function PortalPrompt({ reminder, question }: { reminder: ReactNode; question: ReactNode }) { return <>{reminder ?? question}</>; }
 
 export function CandidatePortal(p: Props) {
   const { resumes = [], resumesQuery } = useCandidateJobState() as any;
@@ -96,7 +100,7 @@ export function CandidatePortal(p: Props) {
       </header>
 
       <div className="min-h-[calc(100vh-4rem)] bg-muted/40"><main className="mx-auto max-w-6xl px-4 pb-28 pt-8 md:px-8 md:pb-12">
-        {showReminder && (
+        <PortalPrompt reminder={showReminder ? (
           <div className="mb-6 flex flex-wrap items-start gap-3 rounded-xl border border-spark/25 bg-spark-soft p-4" role="note">
             <FileText className="mt-0.5 h-5 w-5 shrink-0 text-spark" aria-hidden />
             <p className="min-w-0 flex-1 text-sm text-foreground"><span className="font-semibold">You haven't added a résumé.</span> It helps us understand your projects and responsibilities, so we can find better jobs for you. You review anything we take from it.</p>
@@ -105,7 +109,7 @@ export function CandidatePortal(p: Props) {
               <Button type="button" variant="ghost" size="icon" className="h-11 w-11 cursor-pointer" aria-label="Dismiss" onClick={dismiss}><X className="h-4 w-4" aria-hidden /></Button>
             </div>
           </div>
-        )}
+        ) : null} question={resumesQuery?.isLoading ? null : p.question} />
         {p.section === "find" && <>{p.assistantAccess}<FindJobs {...p} /></>}
         {p.section === "jobs" && <MyJobs onBrowse={() => p.onNavigate("find")} />}
         {p.section === "profile" && <MyProfile {...p} openUpload={openUpload} />}

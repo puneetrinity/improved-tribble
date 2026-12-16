@@ -40,9 +40,11 @@ type Props = { initial: Preferences | null; disabled?: boolean | undefined; busy
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
   /** spark profile: preferences are saved by section. Questions in `unanswered` start with nothing
    * chosen (never an assumed default), and only questions the candidate touches are saved. */
-  spark?: { unanswered: SparkSection[]; onSaveSections: (preferences: Preferences, sections: SparkSection[]) => void } | undefined };
+  spark?: { unanswered: SparkSection[]; onSaveSections: (preferences: Preferences, sections: SparkSection[]) => void } | undefined;
+  /** Show just one question (the rest is kept as it is). */
+  only?: "seniority" | "relocation" | "availability" | "compensation" | undefined };
 
-export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange, spark }: Props) {
+export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange, spark, only }: Props) {
   const [v, setV] = useState<Preferences>(initial ?? DEFAULT_PREFERENCES);
   const [baseline] = useState(() => JSON.stringify(initial ?? DEFAULT_PREFERENCES));
   const dirty = JSON.stringify(v) !== baseline;
@@ -72,15 +74,15 @@ export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange
 
   return (
     <form onSubmit={submit} noValidate className="space-y-8" aria-label="Job preferences">
-      <Section title="Roles" disabled={locked}>
-        <TagInput label="Roles you want" values={v.desiredRoles} max={10} maxLength={200} disabled={locked}
+      {(!only || only === "seniority") && <Section title={only ? "Level" : "Roles"} disabled={locked}>
+        {!only && <TagInput label="Roles you want" values={v.desiredRoles} max={10} maxLength={200} disabled={locked}
           placeholder="e.g. Backend engineer" hint="Add at least one, up to 10." error={errors.desiredRoles}
-          onChange={desiredRoles => set({ desiredRoles })} />
+          onChange={desiredRoles => set({ desiredRoles })} />}
         <TagInput label="Seniority (optional)" values={v.preferredSeniority} max={8} disabled={locked}
           placeholder="e.g. Senior" error={errors.preferredSeniority} onChange={preferredSeniority => set({ preferredSeniority })} />
-      </Section>
+      </Section>}
 
-      <Section title="How you want to work" disabled={locked}>
+      {!only && <Section title="How you want to work" disabled={locked}>
         <CheckGroup label="Work arrangement" options={ARRANGEMENTS} values={v.workArrangements} disabled={locked} error={errors.workArrangements}
           onToggle={(k, on) => {
             const workArrangements = toggle(v.workArrangements, k, on);
@@ -98,17 +100,17 @@ export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange
         )}
         <CheckGroup label="Employment type" options={spark ? TYPES : V2_TYPES} values={v.employmentTypes} disabled={locked} error={errors.employmentTypes}
           onToggle={(k, on) => set({ employmentTypes: toggle(v.employmentTypes, k, on) })} />
-      </Section>
+      </Section>}
 
-      <Section title="Location" disabled={locked}>
-        <ModeRadio label="Where do you want to work?" value={blank("location") ? "" : v.locations.mode} disabled={locked}
+      {(!only || only === "relocation") && <Section title={only ? "Moving" : "Location"} disabled={locked}>
+        {!only && <ModeRadio label="Where do you want to work?" value={blank("location") ? "" : v.locations.mode} disabled={locked}
           options={[["anywhere", "Anywhere"], ["specific", "Specific cities"]]}
           onChange={mode => set({ locations: mode === "anywhere" ? { mode: "anywhere" } : { mode: "specific", places: [] } })}>
           {!blank("location") && v.locations.mode === "specific" && (
             <PlaceList places={v.locations.places} disabled={locked} error={errors["locations.places"]}
               onChange={places => set({ locations: { mode: "specific", places } })} />
           )}
-        </ModeRadio>
+        </ModeRadio>}
         <ModeRadio label="Open to relocating?" value={blank("relocation") ? "" : v.relocation.mode} disabled={locked}
           options={[["yes", "Yes"], ["discuss", "Open to discussing"], ["no", "No"]]}
           onChange={mode => set({ relocation: { mode: mode as "yes" | "no" | "discuss", destinations: mode === "no" ? [] : v.relocation.destinations } })}>
@@ -117,9 +119,9 @@ export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange
               error={errors["relocation.destinations"]} onChange={destinations => set({ relocation: { ...v.relocation, destinations } })} />
           )}
         </ModeRadio>
-      </Section>
+      </Section>}
 
-      <Section title="Availability">
+      {(!only || only === "availability") && <Section title="Availability">
         <ModeRadio label="When can you start?" value={blank("availability") ? "" : v.availability.mode} disabled={locked}
           options={[["unknown", "Not sure yet"], ["immediate", "Immediately"], ["notice_days", "After a notice period"], ["date", "From a date"]]}
           onChange={mode => set({ availability: mode === "date" ? { mode: "date", date: "" } : mode === "notice_days" ? { mode: "notice_days", days: 30 } : { mode: mode as "unknown" | "immediate" } })}>
@@ -136,9 +138,9 @@ export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange
             </Field>
           )}
         </ModeRadio>
-      </Section>
+      </Section>}
 
-      <Section title="Pay" disabled={locked}>
+      {(!only || only === "compensation") && <Section title="Pay" disabled={locked}>
         <ModeRadio label="Salary expectations" value={blank("compensation") ? "" : v.compensation.mode} disabled={locked}
           options={[["open_to_discussion", "Open to discussion"], ["target", "I have a target"]]}
           onChange={mode => set({ compensation: mode === "target" ? { mode: "target", currency: "INR", period: "annual", component: "ctc", targetMin: "", targetMax: "", hardMinimum: null } : { mode: "open_to_discussion" } })}>
@@ -159,10 +161,10 @@ export function PreferencesForm({ initial, disabled, busy, onSave, onDirtyChange
             </div>
           )}
         </ModeRadio>
-      </Section>
+      </Section>}
 
       {tried && !parsed.success && <p role="alert" className="text-sm text-destructive">Fix the highlighted details before saving.</p>}
-      <Button type="submit" disabled={locked} className="min-h-11 cursor-pointer">{busy ? "Saving…" : "Save preferences"}</Button>
+      <Button type="submit" disabled={locked} className="min-h-11 cursor-pointer">{busy ? "Saving…" : only ? "Save" : "Save preferences"}</Button>
     </form>
   );
 }
