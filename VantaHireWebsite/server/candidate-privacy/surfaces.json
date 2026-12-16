@@ -1,7 +1,7 @@
 {
   "format_version": 1,
   "source_commit": "8ef31cada4ed2169528d2da6c8f075cde77eb26e",
-  "source_census_sha256": "1c25b8203c4c79de8951e11a692590dd338d0643fc45c5700beb491a42299a01",
+  "source_census_sha256": "4ae3fc230cdf6195604893bb4b4320dc60bf18ca7a1a8696e35cb54512cce3b9",
   "contract": "Every discovered candidate-bearing source is hash-pinned and classified. UI is never an enforcement point.",
   "mandatory_files": [
     "client/src/lib/candidate-profile-api.ts",

@@ -2,7 +2,6 @@
 // Renders CareerProfilePanel with fixture data and a fake save API.
 // ?state=draft|held|stuck|ready|confirmed|restricted|unavailable
 import { Sparkles } from "lucide-react";
-import type { Exclusion, Suggestion } from "@/components/candidate-profile/SparkAssist";
 import { CandidateAuthShell } from "@/components/candidate-profile/CandidateAuthShell";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,9 +10,11 @@ import "./index.css";
 import ealanaLogo from "@/assets/ealana_logo.svg";
 import { useEffect, useState } from "react";
 import { OnboardingWizard, type ImportedProfile, type ResumeExtraction, type SaveCommand, type SaveResult, type ConfirmCommand } from "@/components/candidate-profile/OnboardingWizard";
-import { searchCompanies, simulateSpark } from "./s2-preview-spark";
+import { simulateSpark } from "./s2-preview-spark";
 import { Button } from "@/components/ui/button";
 import { CandidateSignup, CheckYourEmail } from "@/components/candidate-profile/CandidateSignup";
+import { ConnectAssistant } from "@/components/candidate-profile/ConnectAssistant";
+import { ImproveCards, OneQuestion, QuickQuestion, type ImproveKey } from "@/components/candidate-profile/ImproveProfile";
 import { SaveStatus } from "@/components/candidate-profile/SaveStatus";
 import { ResumeReadStatus } from "@/components/candidate-profile/SourceReview";
 import { FindingJobs } from "@/components/candidate-profile/FindingJobs";
@@ -73,6 +74,32 @@ const load = async (): Promise<ProfileLoad> => {
   return { kind: "ready", profile };
 };
 
+// A published spark profile straight out of onboarding, for the portal's optional questions. Commands apply at once.
+// ?nolink=1: published without LinkedIn. ?assistants=claude,chatgpt,gemini: which the "server" lists.
+const answer = (value: unknown) => ({ answered: true, value });
+const sparkDraft = { ...draft, linkedinUrl: qs.get("nolink") ? null : draft.linkedinUrl, employment: draft.employment.map((r, i) => i ? r : { ...r, description: "" }) };
+const sparkStore: any = { schemaVersion: 3, draftVersion: 3, profileVersion: 1, preferenceVersion: 1, draft: sparkDraft, confirmedProfile: sparkDraft, draftHash: "a".repeat(64), effectiveConsentRevision: 1, missingFields: [], pendingCommands: [], hasMorePendingCommands: false,
+  preferenceDraft: { preferenceDraftRevision: 7, preferenceDraftHash: "b".repeat(64), promotedPreferenceVersion: 1, promotedDraftRevision: 7, exclusions: [], sections: { roles: answer({ desiredRoles: ["Senior Software Engineer"], preferredSeniority: [] }),
+    location: answer({ mode: "specific", places: [{ city: "Bengaluru", countryCode: "IN" }] }), arrangement: answer({ workArrangements: ["remote", "hybrid", "onsite"], remoteRegions: { mode: "countries", countries: ["IN"] } }), relocation: answer({ mode: "discuss", destinations: [] }),
+    employment_types: answer(["permanent"]), availability: answer({ mode: "unknown" }), compensation: answer({ mode: "open_to_discussion" }) } },
+  capabilities: { canEdit: true, canConfirm: true, confirmBlockedReason: null, canEnrich: false, canRequestResume: true, canDiscover: true } };
+const sparkReceipts = new Map<string, any>();
+function sparkApi(url: string, init?: RequestInit): Response | null {
+  const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0]!, base = "/api/candidate/product/profile", s = sparkStore;
+  if (path === "/api/candidate/jobs-access") return json(s.confirmedProfile.linkedinUrl ? { eligible: true, resource: "https://jobs.ealana.example/mcp", clientId: "preview-client", assistants: (qs.get("assistants") ?? "claude").split(",") } : { eligible: false });
+  if (path === "/api/candidate/jobs-connect/connections") return json({ connections: [] });
+  if (path === base) return json(s);
+  if (path.startsWith(`${base}/commands/`) && sparkReceipts.has(path.split("/").pop()!)) return json(sparkReceipts.get(path.split("/").pop()!));
+  if (path !== `${base}/commands` || !init?.body) return null;
+  const b = JSON.parse(String(init.body)), d = s.preferenceDraft, id = `spark-${sparkReceipts.size + 1}`;
+  if (b.action === "save_draft") { s.draftVersion++; s.draft = b.payload.profile; }
+  if (b.action === "save_preference_section") { d.preferenceDraftRevision++; d.sections[b.payload.section] = { answered: true, value: b.payload.value }; }
+  if (b.action === "promote_preferences") { s.preferenceVersion++; d.promotedPreferenceVersion = s.preferenceVersion; d.promotedDraftRevision = d.preferenceDraftRevision; }
+  if (b.action === "confirm") { s.profileVersion++; s.confirmedProfile = s.draft; }
+  sparkReceipts.set(id, { schemaVersion: b.schemaVersion, commandId: id, status: "applied", reason: null, draftVersion: s.draftVersion, profileVersion: s.profileVersion, preferenceVersion: s.preferenceVersion, preferenceDraftRevision: d.preferenceDraftRevision });
+  return json({ commandId: id, status: "pending" }, 202);
+}
+
 // Portal sample data, served to the EXISTING hooks and panels (useCandidateJobState, consent and
 // privacy panels) so the prototype exercises the real data paths.
 const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
@@ -123,6 +150,7 @@ window.fetch = async (input, init) => {
   if (url.includes("/api/csrf-token")) return json({ token: "preview" });
   const portal = portalApi(url, (init?.method ?? "GET").toUpperCase());
   if (portal) return portal;
+  if (qs.get("view") === "portal" || qs.get("view") === "journey") { const r = sparkApi(url, init); if (r) return r; }
   if (url.endsWith("/api/candidate/product/profile/commands")) { admittedAt = Date.now(); return json({ schemaVersion: 2, commandId: CMD, status: "pending" }, 202); }
   if (url.includes("/api/candidate/product/profile/commands/")) {
     if (state === "held") return json({ schemaVersion: 2, commandId: CMD, status: "held", reason: "memory_unavailable" });
@@ -142,22 +170,14 @@ const lookupByLinkedin = (url: string) => new Promise<ImportedProfile | "none">(
 // to existing roles name the exact row. Includes an earlier role at a similarly named company,
 // which must stay a separate row.
 const src = { resumeVersionId: "resume-v1", extractionVersion: "x-2026-10-28" };
-// Simulated: drafts a role description from the candidate's own LinkedIn/résumé text, quoting it.
-const suggestRole = (row: { employer: string }, resumeVersionId: string | null) => new Promise<Suggestion | null>(r => setTimeout(() => r(
-  /razorpay/i.test(row.employer) ? (resumeVersionId
-    ? { source: "resume", items: [{ text: "Led the refunds and payouts platform", evidence: "Refunds & payouts platform lead" }, { text: "Rebuilt payout reconciliation", evidence: "Rebuilt payout reconciliation" }, { text: "Cut failed settlements by 40%", evidence: "failed settlements down 40%" }] }
-    : { source: "linkedin", items: [{ text: "Worked on the refunds and payouts platform", evidence: "Refunds & payouts platform team" }, { text: "Payout reconciliation", evidence: "payout reconciliation" }] })
-  : /freshworks/i.test(row.employer) ? { source: "linkedin", items: [{ text: "Built REST APIs for the ticketing product", evidence: "Ticketing APIs" }, { text: "Python and PostgreSQL", evidence: "Python, PostgreSQL" }] }
-  : null), 700));
 const readResume = (_f: File, rows: { id: string; employer: string; title: string }[]) => new Promise<ResumeExtraction>(r => setTimeout(() => {
-  const fresh = rows.find(x => x.employer === "Freshworks"), rzp = rows[0];
-  r({ resumeVersionId: src.resumeVersionId, items: [
+  const fresh = rows.find(x => x.employer === "Freshworks");
+  r(lastRead = { resumeVersionId: src.resumeVersionId, items: [
+    ...(fresh ? [{ id: "r7", source: src, kind: "employment" as const, employer: "Freshworks", title: fresh.title, start: "2018", end: "2022", current: false, description: "Built the ticketing APIs", evidence: "Freshworks, 2018–2022" }] : []),
     { id: "r1", source: src, kind: "employment", employer: "Freshworks Labs", title: "Engineering Intern", start: "2018", end: "2018", current: false, evidence: "Engineering Intern, Freshworks Labs (2018)" },
-    ...(rzp ? [{ id: "r2", source: src, kind: "responsibility" as const, rowId: rzp.id, employer: rzp.employer, title: rzp.title, text: "On-call lead for the payouts service", evidence: "On-call lead for the payouts service" }] : []),
     { id: "r3", source: src, kind: "education", institution: "IIT Madras", qualification: "M.Tech, Computer Science", start: "2018", end: "2019", evidence: "M.Tech CS, IIT Madras, 2018–2019" },
     { id: "r4", source: src, kind: "skill", value: "Go", evidence: "Skills: Go, Redis" }, { id: "r5", source: src, kind: "skill", value: "Redis", evidence: "Skills: Go, Redis" },
     { id: "r6", source: src, kind: "project", value: "Payout reconciliation engine (open-sourced)", evidence: "Open-sourced our payout reconciliation engine" },
-    ...(fresh ? [{ id: "r7", source: src, kind: "conflict" as const, rowId: fresh.id, employer: fresh.employer, title: fresh.title, field: "start" as const, profileValue: "2019", resumeValue: "2018", evidence: "Freshworks, 2018 – 2022" }] : []),
   ] });
 }, 1500));
 // Fake save service with idempotent receipts: a command whose key was already applied returns its
@@ -165,8 +185,19 @@ const readResume = (_f: File, rows: { id: string; employer: string; title: strin
 // ?failsave=lost: the first attempt IS saved but its response is lost; the retry must get the
 // original receipt back, with no second edit.
 let pv = 0, qv = 0;
-// What the candidate confirmed as deal-breakers in setup, so the portal's job list can apply them.
-let savedExclusions: Exclusion[] = [];
+// The private draft the "server" holds: saves, the accepted match and the accepted résumé change it.
+let previewDraft: any = { displayName: "", headline: "", linkedinUrl: null, currentLocation: null, skills: [], employment: [], education: [], projects: [] };
+const later = <T,>(ms: number, f: () => T) => new Promise<T>(r => setTimeout(() => r(f()), ms));
+const acceptLookup = () => later(600, () => (previewDraft = { ...importedSample().profile, ...(state === "nocity" ? { currentLocation: null } : {}) }));
+let lastRead: ResumeExtraction | null = null;
+const acceptResume = (_id: string, decisions: Record<string, "keep" | "remove">) => later(800, () => {
+  const kept = (lastRead?.items ?? []).filter(i => decisions[i.id] === "keep"), id = () => crypto.randomUUID(), date = (v: string | null) => v ? { value: v, precision: v.length === 4 ? "year" : "month" } : null;
+  return (previewDraft = { ...previewDraft,
+    skills: [...previewDraft.skills, ...kept.flatMap(i => i.kind === "skill" ? [i.value] : [])],
+    employment: [...previewDraft.employment, ...kept.flatMap(i => i.kind === "employment" ? [{ id: id(), employer: i.employer, title: i.title, description: i.description ?? "", start: date(i.start), end: date(i.end), current: i.current }] : [])],
+    education: [...previewDraft.education, ...kept.flatMap(i => i.kind === "education" ? [{ id: id(), institution: i.institution, qualification: i.qualification, description: "", start: date(i.start), end: date(i.end), current: false }] : [])],
+    projects: [...previewDraft.projects, ...kept.flatMap(i => i.kind === "project" ? [{ id: id(), name: i.value, description: "", start: null, end: null, current: false }] : [])] });
+});
 const saveLog: string[] = [];
 const receipts = new Map<string, SaveResult>();
 const attempts = new Map<string, number>();
@@ -176,9 +207,9 @@ const onSave = (c: SaveCommand) => new Promise<SaveResult>((ok, fail) => setTime
   const known = receipts.get(c.idempotencyKey);
   if (known) { saveLog.push(`${c.kind} ${k}: already applied, original receipt returned (attempt ${n})`); ok(known); return; }
   if (failMode === "1" && n === 1) { saveLog.push(`${c.kind} ${k}: timed out before saving`); fail(new Error("timeout")); return; }
-  // Deal-breakers and work authorisation are part of the preference draft: each change is a new revision.
-  const receipt: SaveResult = c.kind === "profile_draft" ? { profileVersion: `p${++pv}` } : c.kind === "preferences_draft" || c.kind === "dealbreakers" || c.kind === "work_authorisation" ? { preferencesVersion: `q${++qv}` } : {};
-  if (c.kind === "dealbreakers") savedExclusions = c.exclusions;
+  // Work authorisation is part of the preference draft: each change is a new revision.
+  const receipt: SaveResult = c.kind === "profile_draft" ? { profileVersion: `p${++pv}` } : { preferencesVersion: `q${++qv}` };
+  if (c.kind === "profile_draft") previewDraft = c.profile;
   receipts.set(c.idempotencyKey, receipt);
   if (failMode === "lost" && n === 1) { saveLog.push(`${c.kind} ${k}: SAVED, response lost`); fail(new Error("response lost")); return; }
   saveLog.push(`${c.kind} ${k}: saved (attempt ${n})`); ok(receipt);
@@ -199,10 +230,10 @@ const confirmProfile = (c: ConfirmCommand) => new Promise<void>((ok, fail) => se
 function WizardPreview({ onDone }: { onDone?: (prefs: any) => void }) {
   const [imported, setImported] = useState<ImportedProfile | null | "none">(null);
   const [done, setDone] = useState<string | null>(null);
-  useEffect(() => { const t = setTimeout(() => setImported(state === "nomatch" ? "none" : importedSample()), 2500); return () => clearTimeout(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setImported(state === "nomatch" ? "none" : importedSample()), state === "slow" ? 15000 : 2500); return () => clearTimeout(t); }, []);
   if (done) return <pre className="mx-auto max-w-3xl whitespace-pre-wrap rounded-lg border border-border bg-card p-4 text-xs">{done}</pre>;
-  return <OnboardingWizard firstName="Priya" imported={imported} lookupByLinkedin={lookupByLinkedin} readResume={readResume} interpret={simulateSpark} suggestRole={suggestRole} searchCompanies={searchCompanies}
-    onSave={onSave} consentVersion="draft-v2-synthetic" discovery={qs.get("discovery") === "ready" ? "ready" : "not_ready"} matching={MATCHING_LIVE ? "ready" : "not_ready"}
+  return <OnboardingWizard firstName="Priya" imported={imported} lookupByLinkedin={lookupByLinkedin} acceptLookup={acceptLookup} readResume={readResume} acceptResume={acceptResume}
+    onSave={onSave} consentVersion="draft-v2-synthetic" discovery={qs.get("discovery") === "ready" ? "ready" : "not_ready"}
     onConfirm={async c => { await confirmProfile(c); onDone ? onDone({}) : setDone(`Confirmation command: ${JSON.stringify(c, null, 2)}\n\nEdits applied: ${pv} profile, ${qv} preferences\n\nLog:\n${saveLog.join("\n")}`); }} />;
 }
 // Jobs page: sample jobs (fictional companies), Priya's preferences.
@@ -256,12 +287,16 @@ function PortalPreview({ initial = (qs.get("section") as PortalSection) ?? (MATC
   const [section, setSection] = useState<PortalSection>(initial);
   const discovery = qs.get("discovery") === "ready" ? "ready" : "not_ready", matching = MATCHING_LIVE ? "ready" : "not_ready";
   useEffect(() => { window.scrollTo(0, 0); }, [section]);
+  const [spark, setSpark] = useState<any>(() => structuredClone(sparkStore)), [ask, setAsk] = useState<ImproveKey | null>(null);
   return (
     <AuthProvider>
       <CandidatePortal firstName="Priya" userId={1} section={section} onNavigate={setSection} discovery={discovery} matching={matching} justFinishedOnboarding={justFinished || qs.get("welcome") === "1"}
-        publicJobs={PUBLIC_JOBS} profile={<CareerProfilePanel deps={{ load }} />}
-        recommendations={<JobMatches jobs={sampleJobs} checkedCount={1284} preferences={jobPrefs} onPreferencesChange={() => undefined} onProposeSkill={() => undefined} interpret={simulateSpark} exclusions={savedExclusions} />}
+        publicJobs={PUBLIC_JOBS} profile={<><ImproveCards spark={spark} matching={matching} onAsk={setAsk} /><CareerProfilePanel deps={{ load }} /></>}
+        assistantAccess={<ConnectAssistant userId={1} spark={spark} onAddLink={() => setAsk("linkedin")} onReview={() => setSection("profile")} />}
+        question={section === "find" || section === "jobs" ? <OneQuestion key={section} place={section} matching={matching} spark={spark} userId={1} onAsk={setAsk} /> : null}
+        recommendations={<JobMatches jobs={sampleJobs} checkedCount={1284} preferences={jobPrefs} onPreferencesChange={() => undefined} onProposeSkill={() => undefined} interpret={simulateSpark} exclusions={[]} />}
         onSignOut={() => { location.href = "?view=journey"; }} />
+      <QuickQuestion ask={ask} spark={spark} onClose={() => setAsk(null)} onSaved={() => setSpark(structuredClone(sparkStore))} />
     </AuthProvider>
   );
 }

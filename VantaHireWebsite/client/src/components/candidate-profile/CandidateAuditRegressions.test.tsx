@@ -81,10 +81,14 @@ it('restores a fresh candidate résumé proposal without an existing draft',asyn
  (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
  try {
-  await act(async()=>root.render(<OnboardingWizard firstName="Test" imported="none" consentVersion="2" discovery="not_ready" matching="not_ready"
+  await act(async()=>root.render(<OnboardingWizard firstName="Test" imported="none" consentVersion="2" discovery="not_ready"
    pendingResume={async()=>({resumeVersionId:'p',items:[{id:'skill',kind:'skill',value:'RESTORED_SKILL',evidence:'RESTORED_SKILL',source:{resumeVersionId:'p',extractionVersion:'1'}}]})}
+   readResume={vi.fn()} acceptResume={async()=>({...EMPTY_PROFILE,skills:['RESTORED_SKILL']})}
    onSave={vi.fn()} onConfirm={vi.fn()} />));
   await act(async()=>{await new Promise(r=>setTimeout(r,350));});
+  expect(host.textContent).toContain("We've read your résumé");
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Continue')!.click());
+  await act(async()=>{await new Promise(r=>setTimeout(r,50));});
   expect(host.textContent).toContain('RESTORED_SKILL');
  } finally {await act(async()=>root.unmount());host.remove();}
 });
@@ -159,11 +163,11 @@ it('an older file finishing last cannot replace the selected newer file review',
  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
  const pending:Record<string,(value:any)=>void>={};
  const read=vi.fn((file:File)=>new Promise<any>(resolve=>{pending[file.name]=resolve;}));
- const accept=vi.fn(async()=>({...EMPTY_PROFILE}));
+ const accept=vi.fn(async(id:string)=>({...EMPTY_PROFILE,skills:[id]}));
  const flush=async()=>{await act(async()=>{await new Promise(r=>setTimeout(r,350));});};
  const click=async(name:string)=>{const b=[...host.querySelectorAll('button')].find(x=>x.textContent?.trim()===name);expect(b).toBeTruthy();await act(async()=>b!.click());await flush();};
  try{
-  await act(async()=>root.render(<OnboardingWizard firstName="Test" imported="none" consentVersion="2" discovery="not_ready" matching="not_ready"
+  await act(async()=>root.render(<OnboardingWizard firstName="Test" imported="none" consentVersion="2" discovery="not_ready"
    saved={{profile:{...EMPTY_PROFILE,displayName:'Test',currentLocation:{city:'Pune',countryCode:'IN',displayCountry:'India'},skills:['Python']},preferences:DEFAULT_PREFERENCES,answered:[]} as any}
    readResume={read} acceptResume={accept} onSave={vi.fn()} onConfirm={vi.fn()} />));
   await flush();await click('Back');

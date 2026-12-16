@@ -17,12 +17,10 @@ import { ConsentStep } from "@/components/candidate-profile/ConsentStep";
 import { CONSENT_COPY_CURRENT, CONSENT_COPY_CURRENT_HASH } from "@/components/candidate-profile/consent-copy";
 import { OnboardingWizard, hasProfileContent, type ImportedProfile, type PrefField, type SaveCommand } from "@/components/candidate-profile/OnboardingWizard";
 import { lookupAdapters, resumeAdapters, type LookupOutcome } from "@/components/candidate-profile/SourceReview";
-import { createInterpret } from "@/lib/spark-assist-adapter";
-import type { Exclusion, Interpret, Proposal } from "@/components/candidate-profile/SparkAssist";
 import { ReauthDialog, SessionEnded, StillWorking } from "@/components/candidate-profile/SparkStates";
 import {
   ProfileApiError, SECTIONS_FOR, activateSignupConsent, ensureSparkFoundation, preferencesFromSections, consentActive, consentBlocked, createSparkSession, grantConsent, loadSparkProfile, newKey, readConsent,
-  sparkVersions, uploadLibraryResume, waitForConsent, type ConsentStatus, type ManualProfile, type SparkExclusion, type SparkProfileRead, type SparkRunDeps,
+  sparkVersions, uploadLibraryResume, waitForConsent, type ConsentStatus, type ManualProfile, type SparkProfileRead, type SparkRunDeps,
 } from "@/lib/candidate-profile-api";
 
 export type SetupDeps = SparkRunDeps & { fetchProposal?: (sourceId: string, proposalId: string) => Promise<unknown>; upload?: (file: File) => Promise<number> };
@@ -149,28 +147,14 @@ function Setup({ firstName, deps }: { firstName: string; deps: SetupDeps }) {
     // The résumé step shows only when the server says résumé reading is available.
     const resumeOn = stage.profile.capabilities.canRequestResume === true;
     const resume = resumeOn ? resumeFor(stage.profile, deps, () => latestDraft.current) : null;
-    // AI help and the deal-breaker step share one server switch (the preview sits behind it).
-    const aiOn = stage.profile.capabilities.canInterpret === true;
-    const interpret = aiOn ? interpretFor(stage.profile, deps, () => session.versions(), () => lookup.currentSource(), askPassword, () => setStage({ kind: "signed_out" })) : undefined;
+    // Recruiter search is switched on for this candidate, even though nothing is published yet.
+    const reason = stage.profile.capabilities.discoveryBlockedReason;
+    const discovery = stage.profile.capabilities.canDiscover || (reason && reason !== "feature_unavailable") ? "ready" : "not_ready";
     const onSave = async (c: SaveCommand) => {
       try {
-        if (c.kind === "dealbreakers") {
-          const r = await session.saveDealbreakers(c.idempotencyKey, { exclusions: c.exclusions.map(toServerRule), notes: c.notes.map(n => n.text) });
-          return { profileVersion: r.profileVersion, preferencesVersion: r.preferencesVersion, exclusions: r.exclusions.map(fromServerRule) };
-        }
         const r = await session.save(c.idempotencyKey, toSparkEvent(c)); if (c.kind === "profile_draft") latestDraft.current = c.profile; return r;
       }
       catch (e) { if (signedOut(e)) setStage({ kind: "signed_out" }); throw e; }
-    };
-    const acceptKeys = acceptKeysFor(stage.profile);
-    const acceptCorrection = async (pr: Proposal) => {
-      if (!pr.server) throw new Error("not_server_proposal");
-      if (!acceptKeys.has(pr.server.proposalId)) acceptKeys.set(pr.server.proposalId, newKey());
-      try {
-        const p = await session.acceptInterpretation(acceptKeys.get(pr.server.proposalId)!, pr.server);
-        if (!p.draft) throw new ProfileApiError(503, "authority_unavailable");
-        latestDraft.current = p.draft; return p.draft;
-      } catch (e) { if (signedOut(e)) setStage({ kind: "signed_out" }); throw e; }
     };
     const signedOutToo = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
       try { return await f(...a); } catch (e) { if (signedOut(e)) setStage({ kind: "signed_out" }); throw e; }
@@ -188,8 +172,7 @@ function Setup({ firstName, deps }: { firstName: string; deps: SetupDeps }) {
     return (
       <SparkFrame>
       <OnboardingWizard firstName={firstName} imported={imported} consentVersion={String(CONSENT_COPY_CURRENT.copyVersion)}
-        discovery="not_ready" matching="not_ready" features={{ resume: resumeOn, dealbreakers: aiOn }}
-        interpret={interpret} acceptCorrection={aiOn ? acceptCorrection : undefined}
+        discovery={discovery}
         pendingResume={resume ? () => resume.restore(stage.profile.proposals ?? []) : undefined}
         readResume={resume ? file => resume.readResume(file) : undefined} retryResume={resume?.retryResume}
         acceptResume={resume ? signedOutToo(async (id: string, d: Parameters<typeof resume.acceptResume>[1], ed: Record<string, string>) => {
@@ -202,7 +185,7 @@ function Setup({ firstName, deps }: { firstName: string; deps: SetupDeps }) {
         }}
         acceptLookup={async () => { const p = await lookup.accept(); latestDraft.current = p; return p; }} rejectLookup={lookup.reject}
         serverVersions={() => { const sv = session.versions(); return { profile: String(sv.draftVersion), preferences: String(sv.preferenceDraftRevision) }; }}
-        lookupIssue={lookupIssue} linkedinAllowed={linkedinAllowed} profileUrl="/my-dashboard#profile" onStart={() => startLookup(stage.profile)}
+        lookupIssue={lookupIssue} linkedinAllowed={linkedinAllowed} onStart={() => startLookup(stage.profile)}
         initialVersions={{ profile: String(v.draftVersion), preferences: String(v.preferenceDraftRevision) }}
         saved={savedFrom(stage.profile)}
         onSave={onSave}
@@ -238,20 +221,6 @@ function Setup({ firstName, deps }: { firstName: string; deps: SetupDeps }) {
 }
 
 const sessions = new WeakMap<SparkProfileRead, ReturnType<typeof createSparkSession>>();
-const interprets = new WeakMap<SparkProfileRead, Interpret>();
-/** One AI adapter per loaded profile, so its request keys survive re-renders. */
-function interpretFor(p: SparkProfileRead, deps: SetupDeps, versions: () => ReturnType<typeof sparkVersions>,
-  source: () => { proposalId: string; sourceVersion: number } | null, askPassword: () => Promise<boolean>, onSignedOut: () => void) {
-  let i = interprets.get(p);
-  if (!i) { i = createInterpret({ versions, source, askPassword, onSignedOut, postFetcher: deps.postFetcher, wait: deps.wait }); interprets.set(p, i); }
-  return i;
-}
-const accepts = new WeakMap<SparkProfileRead, Map<string, string>>();
-function acceptKeysFor(p: SparkProfileRead) { let m = accepts.get(p); if (!m) { m = new Map(); accepts.set(p, m); } return m; }
-const toServerRule = (e: Exclusion) => e.kind === "exclude_company" ? { id: e.id, kind: e.kind, companyId: e.companyId } : { id: e.id, kind: e.kind };
-/** The server's rule for the wizard. Company names come from the registry, which isn't live yet. */
-const fromServerRule = (x: SparkExclusion): Exclusion => x.kind === "exclude_company"
-  ? { id: x.id, kind: x.kind, companyId: x.companyId, companyName: "", domain: null } : { id: x.id, kind: x.kind };
 const lookups = new WeakMap<SparkProfileRead, ReturnType<typeof lookupAdapters>>();
 function lookupFor(p: SparkProfileRead, deps: SetupDeps) {
   let l = lookups.get(p);
@@ -284,21 +253,17 @@ export function savedFrom(p: SparkProfileRead) {
   const sections = p.preferenceDraft?.sections ?? {};
   const answered = (Object.keys(SECTIONS_FOR) as PrefField[]).filter(f => SECTIONS_FOR[f].every(k => sections[k]?.answered === true));
   const auth = sections.authorisation?.answered ? (sections.authorisation.value as { countryCode: string; status: "allowed" | "needs_visa" | "not_sure" }[]) : [];
-  if (!p.draft && !answered.length && !p.preferenceDraft?.exclusions?.length) return undefined;
-  const notes = sections.private_notes?.answered && Array.isArray(sections.private_notes.value) ? sections.private_notes.value as string[] : [];
-  return { profile: p.draft ?? EMPTY_DRAFT, preferences: preferencesFromSections(sections), answered, authorisation: auth,
-    exclusions: (p.preferenceDraft?.exclusions ?? []).map(fromServerRule), notes };
+  if (!p.draft && !answered.length) return undefined;
+  return { profile: p.draft ?? EMPTY_DRAFT, preferences: preferencesFromSections(sections), answered, authorisation: auth };
 }
 const EMPTY_DRAFT = { displayName: "", headline: "", linkedinUrl: null, currentLocation: null, skills: [], employment: [], education: [], projects: [] } as never;
 
-/** Wizard save → spark command. Deal-breakers go through session.saveDealbreakers (preview, then accept); résumé review through accept_source. */
+/** Wizard save → spark command. Lookup and résumé suggestions go through accept_source instead. */
 export function toSparkEvent(c: SaveCommand) {
   switch (c.kind) {
-    case "profile_draft": return { kind: "profile_draft" as const, profile: c.profile };
-    case "preferences_draft": return { kind: "preferences_draft" as const, preferences: c.preferences as never, answered: c.answered };
-    case "work_authorisation": return { kind: "work_authorisation" as const, entries: c.entries };
-    case "dealbreakers": throw new Error("use_saveDealbreakers");
-    default: throw new Error("not_supported");
+    case "profile_draft": return { kind: c.kind, profile: c.profile };
+    case "preference_sections": return { kind: c.kind, preferences: c.preferences, sections: c.sections };
+    case "work_authorisation": return { kind: c.kind, entries: c.entries };
   }
 }
 

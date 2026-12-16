@@ -8,46 +8,10 @@ import { formatDistanceToNow } from "date-fns";
 import { useAuth } from "@/hooks/use-auth";
 import { CandidatePortal, type PortalSection, type PublicJob } from "@/components/candidate-portal/CandidatePortal";
 import { CareerProfilePanel, PROFILE_QUERY_KEY, publicationPoll } from "@/components/candidate-profile/CareerProfilePanel";
-import { loadProfile, type ProfileLoad } from "@/lib/candidate-profile-api";
+import { loadProfile, type ProfileLoad, type SparkProfileRead } from "@/lib/candidate-profile-api";
 import { SessionEnded } from "@/components/candidate-profile/SparkStates";
-import {fetchWithCsrf} from '@/lib/csrf';
-import {Button} from '@/components/ui/button';
-
-function JobsAssistantAccess({userId}:{userId:number}){
-  const [message,setMessage]=useState('');
-  const [disconnecting,setDisconnecting]=useState<string|null>(null);
-  const access=useQuery<{eligible:boolean;resource?:string;instructions?:string;clientId?:string}|null>({queryKey:['jobs-mcp-access',userId],retry:false,staleTime:0,
-    queryFn:async()=>{const r=await fetch('/api/candidate/jobs-access',{cache:'no-store'});if(r.status===404)return null;if(!r.ok)throw Error('unavailable');return r.json();}});
-  const connections=useQuery<{grant_id:string;client_name?:string;expires_at:string}[]>({queryKey:['jobs-mcp-connections',userId],retry:false,staleTime:0,enabled:!access.isPending&&access.data!==null,
-    queryFn:async()=>{const r=await fetchWithCsrf('/api/candidate/jobs-connect/connections',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},{retryOn403:false});if(!r.ok)throw Error('unavailable');const b=await r.json();if(!Array.isArray(b.connections))throw Error('invalid');return b.connections;}});
-  async function disconnect(id:string){if(disconnecting)return;setDisconnecting(id);setMessage('Disconnecting…');try{
-    const r=await fetchWithCsrf('/api/candidate/jobs-connect/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_id:id})},{retryOn403:false});
-    if(!r.ok)throw Error();setMessage('Disconnected. Existing assistant conversation history is not deleted.');await connections.refetch();
-  }catch{setMessage('Disconnect could not be confirmed. Please retry.');}finally{setDisconnecting(null);}}
-  if(access.isPending||access.data===null)return null;
-  return <section className="mb-6 space-y-3 rounded-xl border border-border bg-background p-4 text-sm text-foreground md:p-6" aria-label="Jobs in your assistant">
-    <h2 className="text-lg font-semibold">Use Ealana jobs in your assistant</h2>
-    {access.isError?<p>Connection information is temporarily unavailable. <Button variant="outline" className="ml-2 min-h-11" onClick={()=>void access.refetch()}>Retry</Button></p>:
-      access.data?.eligible?<>
-        <p>Search ealana jobs from Claude. It's free, and your spark profile is not shared.</p>
-        <ol className="list-decimal space-y-3 pl-5 marker:font-semibold marker:text-spark-ink">
-          <li>In Claude, open <strong>Settings</strong>, then <strong>Connectors</strong>, and choose <strong>Add custom connector</strong>.</li>
-          <li>Name it <strong>ealana</strong> and paste this address:
-            <span className="mt-2 block break-all rounded-md bg-muted p-3"><code>{access.data.resource}</code></span></li>
-          <li>Under Authentication, keep <strong>Sign in now</strong>.</li>
-          {access.data.clientId?<li>Under OAuth client, choose <strong>Use your own OAuth client</strong> and enter this client ID. Leave the secret and request headers empty.
-            <span className="mt-2 block break-all rounded-md bg-muted p-3"><code>{access.data.clientId}</code></span></li>:null}
-          <li>Save, then press <strong>Connect</strong>. Claude opens an ealana page: check your account and choose <strong>Allow read-only jobs access</strong>.</li>
-          <li>Back in Claude, ask something like "find backend engineer jobs in Bengaluru on ealana".</li>
-        </ol>
-        <p className="text-muted-foreground">You can disconnect below at any time.</p></>:
-      <p><a className="underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href="/candidate-setup">Complete your onboarding</a> to connect.</p>}
-    <h3 className="pt-2 font-semibold">Connected assistants</h3>
-    {connections.isError?<p>Could not load connections. <Button variant="outline" className="ml-2 min-h-11" onClick={()=>void connections.refetch()}>Retry</Button></p>:
-      connections.isPending?<p aria-live="polite">Loading connections…</p>:connections.data?.length?connections.data.map(c=><div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3" key={c.grant_id}><span>{c.client_name||'Assistant connection'}</span><Button variant="outline" className="min-h-11" disabled={disconnecting!==null} onClick={()=>void disconnect(c.grant_id)}>{disconnecting===c.grant_id?'Disconnecting…':'Disconnect'}</Button></div>):<p className="text-muted-foreground">No connected assistants.</p>}
-    <p role="status" aria-live="polite">{message}</p>
-  </section>;
-}
+import { ConnectAssistant } from "@/components/candidate-profile/ConnectAssistant";
+import { ImproveCards, OneQuestion, QuickQuestion, type ImproveKey } from "@/components/candidate-profile/ImproveProfile";
 
 const SECTIONS: PortalSection[] = ["find", "jobs", "profile", "privacy"];
 const fromHash = (): PortalSection => {
@@ -88,6 +52,9 @@ export default function CandidatePortalPage() {
   const profile = useQuery<ProfileLoad>({ queryKey: [...PROFILE_QUERY_KEY, "candidate", user?.id ?? null], queryFn: () => loadProfile(), staleTime: 0, retry: false, enabled: !!user, refetchOnWindowFocus: true,
     refetchInterval: q => publicationPoll(q.state.data, publicationWindow) });
   const raw = profile.data?.kind === "ready" ? (profile.data.profile.spark as Record<string, unknown> | undefined) ?? profile.data.profile : undefined;
+  const spark = profile.data?.kind === "ready" ? profile.data.profile.spark as SparkProfileRead | undefined : undefined;
+  // The one optional question open right now, from a card, a prompt or the assistant screen.
+  const [ask, setAsk] = useState<ImproveKey | null>(null);
   const live = (v: unknown) => v === "ready" || v === "active";
   const matching = live((raw as any)?.matchingState) ? "ready" : "not_ready";
   const discovery = live((raw as any)?.discoveryState) ? "ready" : "not_ready";
@@ -123,14 +90,16 @@ export default function CandidatePortalPage() {
   return (
     <>
     <CandidatePortal firstName={greetingName} section={section} onNavigate={go}
-      assistantAccess={<JobsAssistantAccess key={user.id} userId={user.id}/>}
+      assistantAccess={<ConnectAssistant key={user.id} userId={user.id} spark={spark} onAddLink={() => setAsk("linkedin")} onReview={() => go("profile")} />}
+      question={!welcome && (section === "find" || section === "jobs") ? <OneQuestion key={`${user.id}:${section}`} place={section} matching={matching} spark={spark} userId={user.id} onAsk={setAsk} /> : null}
       discovery={discovery} matching={matching} justFinishedOnboarding={welcome}
       sparkConsent={profile.data?.kind === "ready" && !!profile.data.profile.spark}
       resumeRouting={resumeRouting} onRetryResumeRouting={() => void profile.refetch()}
       userId={user?.id}
       publicJobs={publicJobs} publicJobsState={jobs.isLoading ? "loading" : jobs.isError && !jobs.data ? "error" : "ready"} onRetryJobs={() => void jobs.refetch()}
-      onSearchJobs={setSearch} publicJobsTotal={total} onLoadMoreJobs={jobs.hasNextPage ? () => void jobs.fetchNextPage() : undefined} loadingMoreJobs={jobs.isFetchingNextPage} loadMoreFailed={jobs.isFetchNextPageError} profile={<CareerProfilePanel key={user.id} userId={user.id} />}
+      onSearchJobs={setSearch} publicJobsTotal={total} onLoadMoreJobs={jobs.hasNextPage ? () => void jobs.fetchNextPage() : undefined} loadingMoreJobs={jobs.isFetchingNextPage} loadMoreFailed={jobs.isFetchNextPageError} profile={<><ImproveCards spark={spark} matching={matching} onAsk={setAsk} /><CareerProfilePanel key={user.id} userId={user.id} /></>}
       onSignOut={() => { signingOut.current = true; logoutMutation.mutate(undefined, { onSettled: () => navigate("/candidate-auth#signin") }); }} />
+    <QuickQuestion ask={ask} spark={spark} onClose={() => setAsk(null)} onSaved={() => profile.refetch()} />
     </>
   );
 }
