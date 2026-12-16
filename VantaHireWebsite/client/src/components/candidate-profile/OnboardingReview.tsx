@@ -46,6 +46,15 @@ export function OnboardingReview(p: ReviewProps) {
   const help = (g: Gap) => tried && gaps.includes(g) ? GAP_HELP[g] : undefined;
   const need = (name: string) => root.current?.querySelector<HTMLElement>(`[data-need="${name}"]`);
 
+  // An answered question disappears, and the keyboard's place with it: move on to the next question,
+  // or back to publish if that's what brought them here, or to the part right after the questions.
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!answered.current) return;
+    answered.current = false;
+    (need("conflict")?.querySelector("button") ?? need(tried ? "publish" : "seen"))?.focus();
+  }, [p.conflicts]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function publish() {
     if (editing && unsaved) { setOpenEdit(true); need("editing")?.scrollIntoView?.({ block: "nearest" }); return; }
     setTried(true);
@@ -79,7 +88,7 @@ export function OnboardingReview(p: ReviewProps) {
             <p className="text-sm font-medium text-foreground">{c.label}. Which is right?</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {([["profile", "LinkedIn profile", c.profileValue], ["resume", "Your résumé", c.resumeValue]] as const).map(([use, from, value]) => (
-                <button key={use} type="button" onClick={() => p.onResolve(c, use)}
+                <button key={use} type="button" onClick={() => { answered.current = true; p.onResolve(c, use); }}
                   className="min-h-11 cursor-pointer rounded-lg border border-border bg-background p-3 text-left text-sm transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className="block text-xs text-muted-foreground">{from}</span> <span className="font-medium text-foreground">{value}</span>
                 </button>
@@ -88,7 +97,7 @@ export function OnboardingReview(p: ReviewProps) {
           </section>
         ))}
 
-        <p className="flex items-center gap-2 text-sm font-medium text-foreground"><Eye className="h-4 w-4 text-muted-foreground" aria-hidden />What recruiters see</p>
+        <p data-need="seen" tabIndex={-1} className="flex items-center gap-2 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Eye className="h-4 w-4 text-muted-foreground" aria-hidden />What recruiters see</p>
         <About profile={profile} onProfile={p.onProfile} busy={busy} error={help} needsCity={gaps.includes("city")} needsName={gaps.includes("name")} />
 
         {(!empty.employment || editing === "employment") && (
@@ -180,7 +189,7 @@ export function OnboardingReview(p: ReviewProps) {
 
       <div className="space-y-3 border-t border-border pt-6">
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" size="lg" className="min-h-12 w-full cursor-pointer sm:w-auto" disabled={busy} onClick={publish}>{p.conflicts[0]?.need ?? publishLabel(gaps)}</Button>
+          <Button data-need="publish" type="button" size="lg" className="min-h-12 w-full cursor-pointer sm:w-auto" disabled={busy} onClick={publish}>{p.conflicts[0]?.need ?? publishLabel(gaps)}</Button>
           {p.onBack && <Button type="button" variant="ghost" className="min-h-11 cursor-pointer gap-1.5" disabled={busy} onClick={p.onBack}><ArrowLeft className="h-4 w-4" aria-hidden />Back</Button>}
           {p.status}
         </div>

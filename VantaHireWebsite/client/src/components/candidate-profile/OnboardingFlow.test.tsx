@@ -170,6 +170,23 @@ describe("the résumé step", () => {
   });
 });
 
+it("after an answer, the keyboard goes to what's next instead of the top of the page", async () => {
+  const own = { ...PERSON, employment: [PERSON.employment[0], { ...PERSON.employment[0], id: "33333333-3333-4333-8333-333333333333", employer: "Freshworks" }] };
+  const item = (id: string, employer: string) => ({ id, kind: "employment", employer, title: "Engineer", start: "2010", end: null, current: true, evidence: "q", source: {} });
+  const open = async () => { const r = resume([item("a", "Razorpay"), item("b", "Freshworks")]); r.acceptResume.mockResolvedValue(own);
+    await mount({ imported: { ...FOUND, profile: own }, ...r }); await click("Let's start"); await click("Yes, this is me"); await pickFile(); await click("Continue"); };
+  const focused = () => document.activeElement?.textContent ?? "";
+  // Answered on the way down the page: on to the next question, then to the part right after them.
+  await open(); await click(/Your résumé\s*2010/);
+  expect(document.activeElement?.closest("section")?.getAttribute("aria-label")).toBe("Engineer at Freshworks: dates");
+  await click(/LinkedIn profile/); expect(focused()).toBe("What recruiters see");
+});
+it("after answering because they pressed publish, the keyboard goes back to publish", async () => {
+  const r = resume([{ id: "a", kind: "employment", employer: "Razorpay", title: "Engineer", start: "2010", end: null, current: true, evidence: "q", source: {} }]); r.acceptResume.mockResolvedValue(PERSON);
+  await mount({ ...r }); await click("Let's start"); await click("Yes, this is me"); await pickFile(); await click("Continue");
+  await click("Choose the right dates to publish"); await click(/Your résumé\s*2010/);
+  expect(document.activeElement).toBe(button("Save and publish"));
+});
 it("their own words stay, and the résumé's are one tap away on the same job", async () => {
   const own = { ...PERSON, employment: [{ ...PERSON.employment[0], description: "My words" }] };
   const r = resume([{ id: "e", kind: "employment", employer: "Razorpay", title: "Engineer", start: "2022", end: null, current: true, description: "Built payouts", evidence: "q", source: {} }]); r.acceptResume.mockResolvedValue(own);
