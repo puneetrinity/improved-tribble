@@ -292,7 +292,7 @@ function PortalPreview({ initial = (qs.get("section") as PortalSection) ?? (MATC
     <AuthProvider>
       <CandidatePortal firstName="Priya" userId={1} section={section} onNavigate={setSection} discovery={discovery} matching={matching} justFinishedOnboarding={justFinished || qs.get("welcome") === "1"}
         publicJobs={PUBLIC_JOBS} profile={<><ImproveCards spark={spark} matching={matching} onAsk={setAsk} /><CareerProfilePanel deps={{ load }} /></>}
-        assistantAccess={<ConnectAssistant userId={1} spark={spark} onAddLink={() => setAsk("linkedin")} onReview={() => setSection("profile")} />}
+        assistantAccess={<ConnectAssistant userId={1} spark={spark} onReview={() => setSection("profile")} />}
         question={section === "find" || section === "jobs" ? <OneQuestion key={section} place={section} matching={matching} spark={spark} userId={1} onAsk={setAsk} /> : null}
         recommendations={<JobMatches jobs={sampleJobs} checkedCount={1284} preferences={jobPrefs} onPreferencesChange={() => undefined} onProposeSkill={() => undefined} interpret={simulateSpark} exclusions={[]} />}
         onSignOut={() => { location.href = "?view=journey"; }} />

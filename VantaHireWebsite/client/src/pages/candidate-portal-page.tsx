@@ -90,7 +90,7 @@ export default function CandidatePortalPage() {
   return (
     <>
     <CandidatePortal firstName={greetingName} section={section} onNavigate={go}
-      assistantAccess={<ConnectAssistant key={user.id} userId={user.id} spark={spark} onAddLink={() => setAsk("linkedin")} onReview={() => go("profile")} />}
+      assistantAccess={<ConnectAssistant key={user.id} userId={user.id} spark={spark} onReview={() => go("profile")} />}
       question={!welcome && (section === "find" || section === "jobs") ? <OneQuestion key={`${user.id}:${section}`} place={section} matching={matching} spark={spark} userId={user.id} onAsk={setAsk} /> : null}
       discovery={discovery} matching={matching} justFinishedOnboarding={welcome}
       sparkConsent={profile.data?.kind === "ready" && !!profile.data.profile.spark}

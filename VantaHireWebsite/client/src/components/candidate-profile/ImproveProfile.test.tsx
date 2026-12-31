@@ -159,31 +159,36 @@ describe("connecting an assistant", () => {
   const ready = { eligible: true, resource: "https://jobs.example/mcp", clientId: "claude-web" };
   const api = (access: unknown, status = 200, list: unknown = []) => vi.stubGlobal("fetch", vi.fn(async (u: any) => String(u).includes("csrf") ? json(200, { token: "t" }) : String(u).endsWith("/jobs-access") ? json(status, access) : json(200, list)));
   it("offers only assistants the server says are ready; until then that's Claude", async () => {
-    api(ready); await render(<ConnectAssistant userId={1} spark={spark()} onAddLink={vi.fn()} onReview={vi.fn()} />);
+    api(ready); await render(<ConnectAssistant userId={1} spark={spark()} onReview={vi.fn()} />);
     expect(text()).toContain("Connect your assistant"); expect(text()).toContain("https://jobs.example/mcp"); expect(text()).toContain("claude-web");
     expect(text()).not.toContain("ChatGPT"); expect(text()).not.toContain("Gemini");
   });
   it("shows each one's own steps and who can use it, without Claude's client id", async () => {
-    api({ ...ready, assistants: ["claude", "chatgpt", "gemini", "other"] }); await render(<ConnectAssistant userId={1} spark={spark()} onAddLink={vi.fn()} onReview={vi.fn()} />);
+    api({ ...ready, assistants: ["claude", "chatgpt", "gemini", "other"] }); await render(<ConnectAssistant userId={1} spark={spark()} onReview={vi.fn()} />);
     await click("ChatGPT"); expect(text()).toContain("Add custom MCP server"); expect(text()).toContain("Business, Enterprise or Edu"); expect(text()).not.toContain("claude-web");
     await click("Gemini"); expect(text()).toContain("Add a custom app"); expect(text()).toContain("in the US");
   });
-  it("someone published without LinkedIn is asked for the link here, not sent round in a circle", async () => {
-    const bare = { ...DOC, linkedinUrl: null }, onAddLink = vi.fn(); api({ eligible: false });
-    await render(<ConnectAssistant userId={1} spark={spark({ draft: bare, confirmedProfile: bare })} onAddLink={onAddLink} onReview={vi.fn()} />);
-    expect(document.querySelector('a[href="/candidate-setup"]')).toBeNull(); await click("Add my LinkedIn link"); expect(onAddLink).toHaveBeenCalledOnce();
+  it("someone published without LinkedIn connects like anyone else, with no LinkedIn prompt", async () => {
+    const bare = { ...DOC, linkedinUrl: null }; api(ready);
+    await render(<ConnectAssistant userId={1} spark={spark({ draft: bare, confirmedProfile: bare })} onReview={vi.fn()} />);
+    expect(text()).toContain("https://jobs.example/mcp"); expect(text()).not.toContain("LinkedIn");
+  });
+  it("not ready without a LinkedIn link never blames the link", async () => {
+    const bare = { ...DOC, linkedinUrl: null }; api({ eligible: false });
+    await render(<ConnectAssistant userId={1} spark={spark({ draft: bare, confirmedProfile: bare })} onReview={vi.fn()} />);
+    expect(text()).not.toContain("LinkedIn"); expect(text()).toContain("isn't ready to connect yet");
   });
   it("says what else is in the way: an unfinished profile, or changes to confirm", async () => {
-    api({ eligible: false }); await render(<ConnectAssistant userId={1} spark={spark({ profileVersion: 0, confirmedProfile: null })} onAddLink={vi.fn()} onReview={vi.fn()} />);
+    api({ eligible: false }); await render(<ConnectAssistant userId={1} spark={spark({ profileVersion: 0, confirmedProfile: null })} onReview={vi.fn()} />);
     expect(document.querySelector('a[href="/candidate-setup"]')).toBeTruthy(); act(() => root!.unmount()); host!.remove();
-    const onReview = vi.fn(); await render(<ConnectAssistant userId={1} spark={spark({ draft: { ...DOC, linkedinUrl: "https://linkedin.com/in/new" } })} onAddLink={vi.fn()} onReview={onReview} />);
+    const onReview = vi.fn(); await render(<ConnectAssistant userId={1} spark={spark({ draft: { ...DOC, linkedinUrl: "https://linkedin.com/in/new" } })} onReview={onReview} />);
     await click("Review my changes"); expect(onReview).toHaveBeenCalledOnce();
   });
   it("doesn't invent waiting changes when it simply can't tell", async () => {
-    api({ eligible: false }); await render(<ConnectAssistant userId={1} spark={spark({ capabilities: { ...spark().capabilities, canDiscover: false, discoveryBlockedReason: "feature_unavailable" } })} onAddLink={vi.fn()} onReview={vi.fn()} />);
+    api({ eligible: false }); await render(<ConnectAssistant userId={1} spark={spark({ capabilities: { ...spark().capabilities, canDiscover: false, discoveryBlockedReason: "feature_unavailable" } })} onReview={vi.fn()} />);
     expect(button("Review my changes")).toBeUndefined(); expect(text()).toContain("isn't ready to connect yet");
   });
   it("shows nothing while the connection is switched off", async () => {
-    api({}, 404); await render(<ConnectAssistant userId={1} spark={spark()} onAddLink={vi.fn()} onReview={vi.fn()} />); expect(text()).toBe("");
+    api({}, 404); await render(<ConnectAssistant userId={1} spark={spark()} onReview={vi.fn()} />); expect(text()).toBe("");
   });
 });

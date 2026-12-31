@@ -32,9 +32,7 @@ const GUIDES: Record<string, Guide> = {
     <>Press <strong>Next</strong>. When the ealana page opens, check your account and choose <strong>Allow read-only jobs access</strong>.</>] },
 };
 
-export function ConnectAssistant({ userId, spark, onAddLink, onReview }: { userId: number; spark: SparkProfileRead | undefined;
-  /** Published without a LinkedIn link: ask for it here. */
-  onAddLink: () => void;
+export function ConnectAssistant({ userId, spark, onReview }: { userId: number; spark: SparkProfileRead | undefined;
   /** Changes are waiting to be confirmed on My profile. */
   onReview: () => void }) {
   const [message, setMessage] = useState("");
@@ -76,7 +74,6 @@ export function ConnectAssistant({ userId, spark, onAddLink, onReview }: { userI
           </ol>
           <p className="text-muted-foreground">You can disconnect below at any time.</p></>
         : !spark || spark.profileVersion < 1 ? <p><a className="underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href="/candidate-setup">Finish your profile</a> to connect.</p>
-        : !spark.draft?.linkedinUrl ? <Next text="Add your LinkedIn link to connect an assistant. It's the only thing missing." action="Add my LinkedIn link" onClick={onAddLink} />
         : changesWaiting(spark) || spark.pendingCommands.length ? <Next text="You have profile changes waiting. Confirm them on My profile to connect." action="Review my changes" onClick={onReview} />
         : <Retry text="Your profile isn't ready to connect yet. This can take a moment after you publish." onClick={() => void access.refetch()} />}
       <div className="space-y-3 border-t border-border pt-4"><h3 className="font-semibold">Connected assistants</h3>

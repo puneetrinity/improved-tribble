@@ -29,7 +29,11 @@ export function registerJobsInteraction(app:Express,verified:RequestHandler,csrf
    const key=process.env.JOBS_MCP_BRIDGE_KEY;if(!key)throw Error('disabled');const raw=(req as typeof req & {rawBody?:string}).rawBody;
    const origin=process.env.JOBS_MCP_WEBSITE_URL,nonce=req.headers['x-jobs-nonce'];
    if(!origin||typeof raw!=='string'||Buffer.byteLength(raw)>8192)throw Error('invalid_request');authenticate(key,req.path,req.headers['x-jobs-time'],raw,req.headers['x-jobs-signature'],origin,nonce);
-   stage='nonce';const claimed=await call('/internal/readiness-replay',{nonce});if(claimed.accepted!==true)throw Error('replay');
+   stage='nonce';const asked=Date.now();let claimed;
+   // Duration only: how long the issuer took to answer the replay check.
+   try{claimed=await call('/internal/readiness-replay',{nonce});}
+   finally{console.log(JSON.stringify({event:'jobs_readiness_replay_timing',replay_ms:Date.now()-asked}));}
+   if(claimed.accepted!==true)throw Error('replay');
    stage='actor';
    const a=req.body;if(!a||Object.keys(a).some(k=>!['userId','authVersion','subject'].includes(k))||!Number.isSafeInteger(a.userId)||a.userId<1||!Number.isSafeInteger(a.authVersion))throw Error('invalid_actor');
    stage='account';const u=await account(a.userId);if(!u||u.role!=='candidate'||u.emailVerified!==true||u.authVersion!==a.authVersion)throw Error('account_restricted');
