@@ -29,6 +29,9 @@ test('completed onboarding returns only connection instructions',async()=>{
  const r=await call();assert.equal(r.status,200);assert.equal((r.body as {eligible:boolean}).eligible,true);
  assert.equal(JSON.stringify(r.body).includes('subject'),false);assert.equal(JSON.stringify(r.body).includes('Python'),false);
 });
+test('a ready candidate is offered Claude, ChatGPT and Gemini',async()=>{
+ const r=await call();assert.deepEqual((r.body as {assistants:string[]}).assistants,['claude','chatgpt','gemini']);
+});
 test('incomplete onboarding points to existing setup and no MCP resource',async()=>{
  const r=await call({ready:false});assert.deepEqual(r.body,{eligible:false,reason:'onboarding_required',setupPath:'/candidate-setup'});
 });
