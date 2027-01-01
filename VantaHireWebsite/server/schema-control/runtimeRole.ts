@@ -7,7 +7,7 @@
 
 import type { PgLike } from "./ledger";
 import { CANDIDATE_CONSENT_TABLES, CANDIDATE_CONSENT_FUNCTIONS, CANDIDATE_CONSENT_UPDATE_COLUMNS,
-  candidateConsentPrivilegesReady, candidateIndexPrivilegesReady, foundationPrivilegesReady,profilePrivilegesReady,consentV2PrivilegesReady,sourcePrivilegesReady,
+  candidateConsentPrivilegesReady, candidateIndexPrivilegesReady, foundationPrivilegesReady,profilePrivilegesReady,consentV2PrivilegesReady,sourcePrivilegesReady,jobsReadinessPrivilegesReady,
   candidateHistoryPrivilegesReady, CANDIDATE_HISTORY_FUNCTION, jobBriefPrivilegesReady, BRIEF_TRIGGER_FUNCTIONS } from "./readiness";
 import { BRIEF_TABLES, BRIEF_FUNCTIONS } from '../job-brief/contracts';
 import {FOUNDATION_TABLES,FOUNDATION_FUNCTIONS,FOUNDATION_OWNER_FUNCTIONS} from '../candidate-product/contracts';
@@ -15,6 +15,7 @@ import {PROFILE_TABLES,PROFILE_FUNCTIONS,PROFILE_OWNER_FUNCTIONS} from '../candi
 import {CONSENT_V2_TABLES,CONSENT_V2_OWNER_FUNCTIONS,CONSENT_V2_RUNTIME_FUNCTIONS} from '../candidate-product/consent-v2';
 import {SOURCING_TABLES,SOURCING_FUNCTIONS,SOURCING_PRIVATE_FUNCTIONS,SOURCING_PRIVATE_NAMES,sourcingPrivilegesReady} from '../sourcing-authority/catalog';
 import {SOURCE_TABLES,SOURCE_OWNER_FUNCTIONS,SOURCE_RUNTIME_FUNCTIONS} from '../candidate-product/source-repository';
+import {JOBS_READINESS_TABLES,JOBS_READINESS_FUNCTIONS} from '../jobs-access/replay';
 import { CANDIDATE_INDEX_TABLES, CANDIDATE_INDEX_FUNCTIONS,
   CANDIDATE_INDEX_TRIGGER_FUNCTION } from "../candidate-index/contracts";
 import { DEFAULT_LOCK_KEY, type MigrationClient } from "./runner";
@@ -293,7 +294,7 @@ export async function assertRuntimeRoleContract(
                   'candidate_consent_events','candidate_consent_outbox',
                   'candidate_index_outbox','candidate_index_delivery_state',
                   'job_brief_state','job_brief_versions','job_brief_events','job_brief_draft_requests',
-                  ${[...FOUNDATION_TABLES,...PROFILE_TABLES,...CONSENT_V2_TABLES,...SOURCE_TABLES].map(n=>`'${n}'`).join(',')},
+                  ${[...FOUNDATION_TABLES,...PROFILE_TABLES,...CONSENT_V2_TABLES,...SOURCE_TABLES,...JOBS_READINESS_TABLES].map(n=>`'${n}'`).join(',')},
                   ${SOURCING_TABLES.map(n=>`'${n}'`).join(',')}
                 )
                 AND has_table_privilege($1,c.oid,'SELECT')
@@ -308,7 +309,7 @@ export async function assertRuntimeRoleContract(
                 'candidate_consent_events','candidate_consent_outbox',
                 'candidate_index_outbox','candidate_index_delivery_state',
                 'job_brief_state','job_brief_versions','job_brief_events','job_brief_draft_requests',
-                ${[...FOUNDATION_TABLES,...PROFILE_TABLES,...CONSENT_V2_TABLES,...SOURCE_TABLES].map(n=>`'${n}'`).join(',')},
+                ${[...FOUNDATION_TABLES,...PROFILE_TABLES,...CONSENT_V2_TABLES,...SOURCE_TABLES,...JOBS_READINESS_TABLES].map(n=>`'${n}'`).join(',')},
                 ${SOURCING_TABLES.map(n=>`'${n}'`).join(',')})
               -- Separately asserted below, including effective per-column rights.
             )
@@ -390,6 +391,9 @@ export async function assertRuntimeRoleContract(
   }
   if (!(await sourcePrivilegesReady(pg,role,false))) {
     throw new RuntimeRoleProvisionError('Candidate source routine authority is incomplete or excessive.');
+  }
+  if (!(await jobsReadinessPrivilegesReady(pg,role,false))) {
+    throw new RuntimeRoleProvisionError('Jobs readiness replay authority is incomplete or excessive.');
   }
   if (!(await consentV2PrivilegesReady(pg,role,false))) {
     throw new RuntimeRoleProvisionError('Candidate consent v2 authority is incomplete or excessive.');
@@ -514,6 +518,22 @@ export async function provisionRuntimeRole(opts: RuntimeRoleProvisionOptions): P
           await migration.query(`REVOKE ALL ON FUNCTION public.${signature} FROM ${ident},PUBLIC`);
         }
         for(const signature of PROFILE_FUNCTIONS){
+          await migration.query(`REVOKE ALL ON FUNCTION public.${signature} FROM ${ident},PUBLIC`);
+          await migration.query(`GRANT EXECUTE ON FUNCTION public.${signature} TO ${ident}`);
+        }
+      }
+      // Jobs-readiness replay store: no relation access at all for the runtime;
+      // its single entrypoint is the claim routine. Conditional so manifests
+      // before 0034 remain provisionable.
+      const replayPresence=await migration.query("SELECT to_regclass('public.jobs_readiness_nonces') AS present");
+      if(replayPresence.rows[0]?.present){
+        for(const table of JOBS_READINESS_TABLES){
+          await migration.query(`REVOKE ALL ON TABLE public.${table} FROM ${ident},PUBLIC`);
+          const columns=await migration.query('SELECT attname FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped',[`public.${table}`]);
+          const list=columns.rows.map((row:any)=>quoteIdentifier(row.attname)).join(',');
+          await migration.query(`REVOKE SELECT(${list}),INSERT(${list}),UPDATE(${list}),REFERENCES(${list}) ON TABLE public.${table} FROM ${ident},PUBLIC`);
+        }
+        for(const signature of JOBS_READINESS_FUNCTIONS){
           await migration.query(`REVOKE ALL ON FUNCTION public.${signature} FROM ${ident},PUBLIC`);
           await migration.query(`GRANT EXECUTE ON FUNCTION public.${signature} TO ${ident}`);
         }

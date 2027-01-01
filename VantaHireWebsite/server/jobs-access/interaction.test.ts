@@ -15,8 +15,14 @@ function fixture(){
  const csrf:RequestHandler=(q,s,n)=>{if(q.headers['x-csrf-token']!=='test-csrf'){s.status(403).json({code:'csrf'});return;}n();};
  let enabled=true;
  const calls:{path:string;body:unknown}[]=[];const nonces=new Set();
- registerJobsInteraction(app as unknown as Express,verify,csrf,deps,()=>enabled,async id=>({id,authVersion:2,role:'candidate',emailVerified:true}),async(path,body)=>{
-  called++;calls.push({path,body});if(path==='/internal/readiness-replay'){const n=(body as {nonce:string}).nonce;if(nonces.has(n))throw Error('replay');nonces.add(n);return {accepted:true};}return path==='/internal/describe'?{client_name:'<script>alert(1)</script>'}:path==='/internal/approve'?{resume:'https://issuer.example/jobs/finish/test-id'}:{connections:[],client_name:'Assistant'};
+ // Two independent replay stores: the issuer's and Flow's own database.
+ const local=new Set<string>();let localCalls=0;
+ const fail:{local?:'throw'|'malformed';issuer?:'throw'|'reject'}={};
+ registerJobsInteraction(app as unknown as Express,verify,csrf,deps,()=>enabled,async id=>({id,authVersion:2,role:'candidate',emailVerified:true}),async nonce=>{
+  localCalls++;if(fail.local==='throw')throw Error('database unavailable');if(fail.local==='malformed')return 1 as unknown as boolean;
+  if(local.has(nonce))return false;local.add(nonce);return true;
+ },async(path,body)=>{
+  called++;calls.push({path,body});if(path==='/internal/readiness-replay'){if(fail.issuer==='throw')throw Error('issuer unavailable');const n=(body as {nonce:string}).nonce;if(fail.issuer==='reject')return {accepted:false};if(nonces.has(n))throw Error('replay');nonces.add(n);return {accepted:true};}return path==='/internal/describe'?{client_name:'<script>alert(1)</script>'}:path==='/internal/approve'?{resume:'https://issuer.example/jobs/finish/test-id'}:{connections:[],client_name:'Assistant'};
  });
  async function call(method:string,path:string,body:unknown={},extra:Record<string,unknown>={}){
   let status=200;let result:unknown;const headers:Record<string,string>={};
@@ -25,20 +31,24 @@ function fixture(){
   for(const h of routes.get(method+' '+path)??[]){let next=false;await h(req as never,res as never,()=>{next=true;});if(!next)break;}
   return {status,result,headers};
  }
- return {call,deps,view,calls,called:()=>called,reads:()=>privacyReads,disable:()=>{enabled=false;}};
+ return {call,deps,view,calls,called:()=>called,reads:()=>privacyReads,disable:()=>{enabled=false;},fail,localCalls:()=>localCalls,
+  replayCalls:()=>calls.filter(c=>c.path==='/internal/readiness-replay').length};
 }
 const path='/api/candidate/jobs-connect/';
-async function readiness(f:ReturnType<typeof fixture>,nonce:string){
+async function readiness(f:ReturnType<typeof fixture>,nonce:string,mode?:string){
  const endpoint='/api/internal/jobs-readiness',key='k'.repeat(64),origin='https://website.example',body={userId:1,authVersion:2,subject:'s'};
- const oldKey=process.env.JOBS_MCP_BRIDGE_KEY,oldOrigin=process.env.JOBS_MCP_WEBSITE_URL;
+ const oldKey=process.env.JOBS_MCP_BRIDGE_KEY,oldOrigin=process.env.JOBS_MCP_WEBSITE_URL,oldMode=process.env.JOBS_READINESS_REPLAY_MODE;
  process.env.JOBS_MCP_BRIDGE_KEY=key;process.env.JOBS_MCP_WEBSITE_URL=origin;
+ if(mode===undefined)delete process.env.JOBS_READINESS_REPLAY_MODE;else process.env.JOBS_READINESS_REPLAY_MODE=mode;
  const lines:string[]=[],log=console.log;console.log=(l:string)=>{lines.push(l);};
+ const errors:string[]=[],error=console.error;console.error=(l:string)=>{errors.push(l);};
  try{
   const stamp=String(Date.now());
   const r=await f.call('POST',endpoint,body,{headers:{'x-jobs-time':stamp,'x-jobs-nonce':nonce,'x-jobs-signature':signature(key,endpoint,stamp,JSON.stringify(body),origin,nonce)}});
-  return {...r,lines};
+  return {...r,lines,errors};
  }finally{
-  console.log=log;
+  console.log=log;console.error=error;
+  if(oldMode===undefined)delete process.env.JOBS_READINESS_REPLAY_MODE;else process.env.JOBS_READINESS_REPLAY_MODE=oldMode;
   if(oldKey===undefined)delete process.env.JOBS_MCP_BRIDGE_KEY;else process.env.JOBS_MCP_BRIDGE_KEY=oldKey;
   if(oldOrigin===undefined)delete process.env.JOBS_MCP_WEBSITE_URL;else process.env.JOBS_MCP_WEBSITE_URL=oldOrigin;
  }
@@ -109,7 +119,7 @@ test('bad bridge certificate leaves route registration alive and jobs fail close
   Object.assign(process.env,{JOBS_MCP_BRIDGE_URL:'https://issuer.example',JOBS_MCP_BRIDGE_KEY:'k'.repeat(64),JOBS_MCP_BRIDGE_CERT_PEM:'bad cert',JOBS_MCP_BRIDGE_KEY_PEM:'bad key',JOBS_MCP_BRIDGE_CA_PEM:'bad ca'});
   console.error=(...args)=>{logs.push(args);};
   const pass:RequestHandler=(_q,_s,n)=>n();
-  assert.doesNotThrow(()=>registerJobsInteraction(app as unknown as Express,pass,pass,{} as JobsReadinessDependencies,()=>true,async()=>undefined));
+  assert.doesNotThrow(()=>registerJobsInteraction(app as unknown as Express,pass,pass,{} as JobsReadinessDependencies,()=>true,async()=>undefined,async()=>false));
   for(let i=0;i<2;i++){
    let status=200,next=false;const res={setHeader:()=>{},status:(n:number)=>{status=n;return res;},json:()=>res};
    await routes.get(path+'start')![0]({} as never,res as never,()=>{next=true;});
@@ -166,4 +176,103 @@ test('readiness authenticates received bytes rather than reserialized JSON',asyn
   assert.equal((await f.call('POST',endpoint,body,{headers,rawBody:raw})).status,200);
   assert.equal((await f.call('POST',endpoint,body,{headers,rawBody:undefined})).status,503);
  }finally{delete process.env.JOBS_MCP_BRIDGE_KEY;delete process.env.JOBS_MCP_WEBSITE_URL;}
+});
+
+const failed=(stage:string)=>[JSON.stringify({event:'jobs_readiness_failed',stage})];
+// `jobs_readiness_timing` is the older profile-read line from readiness.ts; it is checked in readiness.test.ts.
+const events=(lines:string[])=>lines.map(l=>JSON.parse(l) as Record<string,unknown>).filter(l=>l.event!=='jobs_readiness_timing');
+const n=(c:string)=>c.repeat(48);
+test('replay mode: unset or empty means the issuer only, exactly as before',async()=>{
+ for(const mode of [undefined,'','issuer']){
+  const f=fixture();const r=await readiness(f,n('a'),mode);assert.equal(r.status,200);
+  assert.equal(f.replayCalls(),1);assert.equal(f.localCalls(),0);
+  const again=await readiness(f,n('a'),mode);assert.equal(again.status,503);assert.deepEqual(again.errors,failed('nonce'));
+  assert.equal(f.localCalls(),0);
+ }
+});
+test('replay mode local: Flow database only, the issuer is never asked',async()=>{
+ const f=fixture();const r=await readiness(f,n('a'),'local');assert.equal(r.status,200);
+ assert.deepEqual(r.result,{subject:'subject',auth_generation:'2',eligible:true,reason:'ready'});
+ assert.equal(f.localCalls(),1);assert.equal(f.called(),0);
+ const reads=f.reads();const again=await readiness(f,n('a'),'local');assert.equal(again.status,503);assert.deepEqual(again.result,{code:'authority_unavailable'});
+ assert.deepEqual(again.errors,failed('nonce'));assert.equal(f.called(),0);assert.equal(f.reads(),reads);
+ assert.equal((await readiness(f,n('b'),'local')).status,200);
+});
+test('replay mode local fails closed and never falls back to the issuer',async()=>{
+ for(const kind of ['throw','malformed'] as const){
+  const f=fixture();f.fail.local=kind;const r=await readiness(f,n('a'),'local');
+  assert.equal(r.status,503);assert.deepEqual(r.errors,failed('nonce'));assert.equal(f.called(),0);assert.equal(f.reads(),0);
+ }
+});
+test('replay mode both: both stores are asked and both must accept',async()=>{
+ const f=fixture();const r=await readiness(f,n('a'),'both');assert.equal(r.status,200);
+ assert.equal(f.localCalls(),1);assert.equal(f.replayCalls(),1);
+ // Same nonce again: refused.
+ assert.equal((await readiness(f,n('a'),'both')).status,503);
+ for(const [side,kind] of [['local','throw'],['local','malformed'],['issuer','throw'],['issuer','reject']] as const){
+  const g=fixture();Object.assign(g.fail,{[side]:kind});const bad=await readiness(g,n('c'),'both');
+  assert.equal(bad.status,503,side+' '+kind);assert.deepEqual(bad.errors,failed('nonce'));assert.equal(g.reads(),0);
+  assert.equal(g.localCalls(),1);assert.equal(g.replayCalls(),1);
+ }
+});
+test('replay mode both rejects when only one store has seen the nonce',async()=>{
+ const f=fixture();assert.equal((await readiness(f,n('a'),'issuer')).status,200); // issuer knows a
+ assert.equal((await readiness(f,n('b'),'local')).status,200); // Flow knows b
+ assert.equal((await readiness(f,n('a'),'both')).status,503);
+ assert.equal((await readiness(f,n('b'),'both')).status,503);
+});
+test('replay mode: an unknown value fails closed before either store is asked',async()=>{
+ for(const mode of ['LOCAL','Both','local ','off','none','true','issuer,local']){
+  const f=fixture();const r=await readiness(f,n('a'),mode);
+  assert.equal(r.status,503,mode);assert.deepEqual(r.result,{code:'authority_unavailable'});
+  assert.deepEqual(r.errors,failed('replay_mode'));assert.equal(f.localCalls(),0);assert.equal(f.called(),0);assert.equal(f.reads(),0);
+ }
+});
+test('replay mode applies only after the signature check',async()=>{
+ const f=fixture();process.env.JOBS_READINESS_REPLAY_MODE='local';
+ try{assert.equal((await f.call('POST','/api/internal/jobs-readiness',{userId:1,authVersion:2})).status,503);assert.equal(f.localCalls(),0);}
+ finally{delete process.env.JOBS_READINESS_REPLAY_MODE;}
+});
+test('moving forward issuer -> both -> local never re-admits a used nonce',async()=>{
+ const f=fixture();
+ assert.equal((await readiness(f,n('a'),'issuer')).status,200);
+ assert.equal((await readiness(f,n('a'),'both')).status,503); // issuer still remembers it
+ assert.equal((await readiness(f,n('b'),'both')).status,200);
+ assert.equal((await readiness(f,n('b'),'local')).status,503); // recorded locally during both
+ assert.equal((await readiness(f,n('c'),'local')).status,200);
+});
+test('rolling back local -> both -> issuer never re-admits a used nonce',async()=>{
+ const f=fixture();
+ assert.equal((await readiness(f,n('a'),'local')).status,200);
+ assert.equal((await readiness(f,n('a'),'both')).status,503); // Flow still remembers it
+ assert.equal((await readiness(f,n('b'),'both')).status,200);
+ assert.equal((await readiness(f,n('b'),'issuer')).status,503); // recorded at the issuer during both
+ assert.equal((await readiness(f,n('c'),'issuer')).status,200);
+});
+test('timing logs carry durations only, in every mode, including failures',async()=>{
+ const allowed:Record<string,string[]>={jobs_readiness_replay_timing:['event','replay_ms'],
+  jobs_readiness_local_replay_timing:['event','local_replay_ms'],
+  jobs_readiness_request_timing:['account_ms','authenticate_ms','event']};
+ const expected:Record<string,string[]>={issuer:['jobs_readiness_replay_timing','jobs_readiness_request_timing'],
+  local:['jobs_readiness_local_replay_timing','jobs_readiness_request_timing'],
+  both:['jobs_readiness_local_replay_timing','jobs_readiness_replay_timing','jobs_readiness_request_timing']};
+ for(const mode of ['issuer','local','both']){
+  const f=fixture();
+  for(const r of [await readiness(f,n('b'),mode),await readiness(f,n('b'),mode)]){ // accepted, then a refused replay
+   const logged=events(r.lines);assert.deepEqual(logged.map(l=>l.event).sort(),expected[mode]);
+   for(const l of logged){
+    const keys=Object.keys(l).sort();
+    // A refused replay never reaches the account lookup, so that duration is absent.
+    assert.deepEqual(keys,r.status===200?allowed[l.event as string]:allowed[l.event as string]!.filter(k=>k!=='account_ms'));
+    for(const k of keys)if(k!=='event')assert.equal(Number.isSafeInteger(l[k])&&(l[k] as number)>=0,true);
+   }
+   assert.equal([...r.lines,...r.errors].some(l=>/subject|binding|Example|user@|bbbb|[a-f0-9]{48}/.test(l)),false);
+  }
+ }
+ const f=fixture();f.fail.local='throw';const r=await readiness(f,n('b'),'both');
+ assert.deepEqual(events(r.lines).map(l=>l.event).sort(),expected.both);
+ // A request that fails authentication is still timed.
+ const lines:string[]=[],log=console.log,error=console.error;console.log=(l:string)=>{lines.push(l);};console.error=()=>{};
+ try{assert.equal((await f.call('POST','/api/internal/jobs-readiness',{userId:1,authVersion:2})).status,503);}finally{console.log=log;console.error=error;}
+ assert.deepEqual(events(lines).map(l=>Object.keys(l).sort()),[['authenticate_ms','event']]);
 });

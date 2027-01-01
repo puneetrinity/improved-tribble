@@ -2,12 +2,13 @@ import {randomBytes} from 'node:crypto';
 import type {Express,RequestHandler} from 'express';
 import {jobsReadiness,type JobsReadinessDependencies} from './readiness';
 import {authenticate,issuerCall,initializeIssuerBridge} from './bridge';
+import {replayMode,type NonceClaim} from './replay';
 
 type Account={id:number;authVersion:number;role:string;emailVerified:boolean|null};
 const validId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const escaped=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export function registerJobsInteraction(app:Express,verified:RequestHandler,csrf:RequestHandler,deps:JobsReadinessDependencies,
- enabled:()=>boolean,account:(id:number)=>Promise<Account|undefined>,call=issuerCall){
+ enabled:()=>boolean,account:(id:number)=>Promise<Account|undefined>,claimNonce:NonceClaim,call=issuerCall){
  // Fail jobs access closed, not the entire website. Cache failed initialization
  // too: certificate rotation/recovery requires a restart, not repeated disk IO.
  let bridgeReady:boolean|undefined;
@@ -25,24 +26,49 @@ export function registerJobsInteraction(app:Express,verified:RequestHandler,csrf
   if(!ready()){res.status(503).json({code:'authority_unavailable'});return;}next();};
  app.post('/api/internal/jobs-readiness',guard,async(req,res)=>{
   let stage='authentication';
+  // Durations only, never account data or the nonce. Logged in `finally` so a
+  // refused or failed request is timed as well.
+  const timing:{authenticate_ms?:number;account_ms?:number}={};const began=Date.now();
   try{
-   const key=process.env.JOBS_MCP_BRIDGE_KEY;if(!key)throw Error('disabled');const raw=(req as typeof req & {rawBody?:string}).rawBody;
-   const origin=process.env.JOBS_MCP_WEBSITE_URL,nonce=req.headers['x-jobs-nonce'];
-   if(!origin||typeof raw!=='string'||Buffer.byteLength(raw)>8192)throw Error('invalid_request');authenticate(key,req.path,req.headers['x-jobs-time'],raw,req.headers['x-jobs-signature'],origin,nonce);
-   stage='nonce';const asked=Date.now();let claimed;
-   // Duration only: how long the issuer took to answer the replay check.
-   try{claimed=await call('/internal/readiness-replay',{nonce});}
-   finally{console.log(JSON.stringify({event:'jobs_readiness_replay_timing',replay_ms:Date.now()-asked}));}
-   if(claimed.accepted!==true)throw Error('replay');
+   let nonce:unknown;
+   try{
+    const key=process.env.JOBS_MCP_BRIDGE_KEY;if(!key)throw Error('disabled');const raw=(req as typeof req & {rawBody?:string}).rawBody;
+    const origin=process.env.JOBS_MCP_WEBSITE_URL;nonce=req.headers['x-jobs-nonce'];
+    if(!origin||typeof raw!=='string'||Buffer.byteLength(raw)>8192)throw Error('invalid_request');authenticate(key,req.path,req.headers['x-jobs-time'],raw,req.headers['x-jobs-signature'],origin,nonce);
+   }finally{timing.authenticate_ms=Date.now()-began;}
+   // Read on every request: issuer (default) | both | local. Anything else is refused.
+   stage='replay_mode';const mode=replayMode(process.env.JOBS_READINESS_REPLAY_MODE);
+   stage='nonce';
+   // Each store is asked at most once and must itself say yes. An error or a
+   // refusal from one is never replaced by the other's answer.
+   const local=async()=>{
+    const asked=Date.now();
+    try{return (await claimNonce(nonce as string))===true;}
+    finally{console.log(JSON.stringify({event:'jobs_readiness_local_replay_timing',local_replay_ms:Date.now()-asked}));}
+   };
+   const issuer=async()=>{
+    const asked=Date.now();
+    // Duration only: how long the issuer took to answer the replay check.
+    try{return (await call('/internal/readiness-replay',{nonce})).accepted===true;}
+    finally{console.log(JSON.stringify({event:'jobs_readiness_replay_timing',replay_ms:Date.now()-asked}));}
+   };
+   // In `both`, the two are asked together so each records the nonce whatever
+   // the other answers; that is what keeps a later switch in either direction safe.
+   const answers=await Promise.allSettled(mode==='issuer'?[issuer()]:mode==='local'?[local()]:[local(),issuer()]);
+   if(!answers.every(a=>a.status==='fulfilled'&&a.value===true))throw Error('replay');
    stage='actor';
    const a=req.body;if(!a||Object.keys(a).some(k=>!['userId','authVersion','subject'].includes(k))||!Number.isSafeInteger(a.userId)||a.userId<1||!Number.isSafeInteger(a.authVersion))throw Error('invalid_actor');
-   stage='account';const u=await account(a.userId);if(!u||u.role!=='candidate'||u.emailVerified!==true||u.authVersion!==a.authVersion)throw Error('account_restricted');
+   stage='account';const looked=Date.now();let u;
+   try{u=await account(a.userId);}finally{timing.account_ms=Date.now()-looked;}
+   if(!u||u.role!=='candidate'||u.emailVerified!==true||u.authVersion!==a.authVersion)throw Error('account_restricted');
    // Issuer actors also carry subject. It is not a profile authority input:
    // derive the current subject through the strict owner repository instead.
    stage='profile';res.json(await jobsReadiness({userId:a.userId,authVersion:a.authVersion},deps));
   }catch{
    console.error(JSON.stringify({event:'jobs_readiness_failed',stage}));
    res.status(503).json({code:'authority_unavailable'});
+  }finally{
+   console.log(JSON.stringify({event:'jobs_readiness_request_timing',...timing}));
   }
  });
  app.get('/api/candidate/jobs-connect/start',guard,async(req,res)=>{
