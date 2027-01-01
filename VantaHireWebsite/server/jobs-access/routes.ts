@@ -20,6 +20,7 @@ export function registerJobsAccessRoutes(app:Express,verified:RequestHandler,
    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/mcp')throw Error('resource_invalid');
    const client=process.env.JOBS_MCP_CLIENT_ID;
    res.json({eligible:true,reason:'ready',resource:url.href,
+    assistants:['claude','chatgpt','gemini'],
     ...(client&&/^[A-Za-z0-9._-]{1,128}$/.test(client)?{clientId:client}:{}),
     instructions:'Add this MCP URL in your assistant, then sign in with your existing Ealana account. Access is free.'});
   }catch{

@@ -895,7 +895,7 @@
     },
     {
       "file": "server/candidate-privacy/surfaces.json",
-      "sha256": "b1290adedbe31fb86e743bb7dc4e94f22606ea81b1b08db04c775c2e68596e4c"
+      "sha256": "2c39ee2730da04e421be03590637ada3c41981595087da507116d9924d4fe8ca"
     },
     {
       "file": "server/lib/__tests__/applicationReadAuthorization.test.ts",

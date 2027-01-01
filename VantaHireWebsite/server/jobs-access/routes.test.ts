@@ -4,12 +4,14 @@ import type {Express,RequestHandler} from 'express';
 import {registerJobsAccessRoutes} from './routes';
 import type {JobsReadinessDependencies} from './readiness';
 
-async function call(options:{enabled?:boolean;verified?:boolean;ready?:boolean;resource?:string;query?:object;outage?:boolean}={}){
+async function call(options:{enabled?:boolean;verified?:boolean;ready?:boolean;resource?:string;query?:object;outage?:boolean;
+  linkedin?:string|null;pending?:boolean;skills?:string[];city?:null}={}){
  let handlers:RequestHandler[]=[];let reads=0;let status=200;let body:unknown;
  const headers:Record<string,string>={};
  const app={get:(path:string,...h:RequestHandler[])=>{assert.equal(path,'/api/candidate/jobs-access');handlers=h;}};
- const person={displayName:'Example',currentLocation:{city:'City'},skills:['Python'],linkedinUrl:'https://linkedin.com/in/example'};
- const deps={owner:async()=>{reads++;if(options.outage)throw Error('private detail');return {subjectId:'subject',bindingId:'binding',pendingCommands:[],hasMorePendingCommands:false};},
+ const person={displayName:'Example',currentLocation:options.city===null?null:{city:'City'},skills:options.skills??['Python'],
+  linkedinUrl:options.linkedin===undefined?'https://linkedin.com/in/example':options.linkedin};
+ const deps={owner:async()=>{reads++;if(options.outage)throw Error('private detail');return {subjectId:'subject',bindingId:'binding',pendingCommands:options.pending?[{}]:[],hasMorePendingCommands:false};},
   read:async()=>({profileVersion:options.ready===false?0:1,preferenceVersion:1,preferences:{},confirmedProfile:person,draft:person})} as unknown as JobsReadinessDependencies;
  const verified:RequestHandler=(_req,res,next)=>{if(options.verified===false){res.status(403).json({code:'forbidden'});return;}next();};
  registerJobsAccessRoutes(app as unknown as Express,verified,deps,()=>options.enabled!==false,
@@ -28,6 +30,20 @@ test('verification middleware runs before readiness',async()=>{
 test('completed onboarding returns only connection instructions',async()=>{
  const r=await call();assert.equal(r.status,200);assert.equal((r.body as {eligible:boolean}).eligible,true);
  assert.equal(JSON.stringify(r.body).includes('subject'),false);assert.equal(JSON.stringify(r.body).includes('Python'),false);
+});
+test('a ready candidate is offered Claude, ChatGPT and Gemini',async()=>{
+ const r=await call();assert.deepEqual((r.body as {assistants:string[]}).assistants,['claude','chatgpt','gemini']);
+});
+test('a candidate who finished onboarding without a LinkedIn link gets the address',async()=>{
+ const r=await call({linkedin:null});assert.equal(r.status,200);
+ const body=r.body as {eligible:boolean;resource:string;assistants:string[]};
+ assert.equal(body.eligible,true);assert.equal(body.resource,'https://jobs-mcp.ealana.com/mcp');assert.deepEqual(body.assistants,['claude','chatgpt','gemini']);
+});
+test('changes waiting, no skills or no city point to setup and give no address',async()=>{
+ for(const options of [{pending:true},{skills:[]},{city:null}] as const){
+  const r=await call({...options,linkedin:null});
+  assert.deepEqual(r.body,{eligible:false,reason:'onboarding_required',setupPath:'/candidate-setup'});
+ }
 });
 test('incomplete onboarding points to existing setup and no MCP resource',async()=>{
  const r=await call({ready:false});assert.deepEqual(r.body,{eligible:false,reason:'onboarding_required',setupPath:'/candidate-setup'});

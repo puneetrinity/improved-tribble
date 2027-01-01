@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Check, FileWarning, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ImportedProfile, ResumeItem } from "./OnboardingWizard";
+import type { ResumeBasic } from "./resume-merge";
 import type { ManualProfile } from "@/lib/candidate-profile-api";
 import { EMPTY_PROFILE } from "./ProfessionalDetailsForm";
 import {
@@ -159,9 +160,10 @@ export function proposalItems(p: SourceProposal): ResumeItem[] {
     const base = { id: f.factId, source, evidence };
     switch (f.kind) {
       case "skill": return [{ ...base, kind: "skill", value: String(f.value) }];
-      case "project": return [{ ...base, kind: "project", value: f.value.name }];
-      case "employment": return [{ ...base, kind: "employment", employer: f.value.employer, title: f.value.title,
+      case "project": return [{ ...base, kind: "project", value: f.value.name, description: f.value.description || undefined,
         start: dateText(f.value.start), end: dateText(f.value.end), current: !!f.value.current }];
+      case "employment": return [{ ...base, kind: "employment", employer: f.value.employer, title: f.value.title,
+        start: dateText(f.value.start), end: dateText(f.value.end), current: !!f.value.current, description: f.value.description || undefined }];
       case "education": return [{ ...base, kind: "education", institution: f.value.institution, qualification: f.value.qualification,
         start: dateText(f.value.start), end: dateText(f.value.end) }];
       case "currentLocation": return [{ ...base, kind: "location", city: f.value.city ?? "", countryCode: f.value.countryCode, displayCountry: f.value.displayCountry ?? f.value.countryCode }];
@@ -170,12 +172,19 @@ export function proposalItems(p: SourceProposal): ResumeItem[] {
   });
 }
 
+/** A name, headline or LinkedIn link the résumé states. Not on the review list; onboarding uses one
+ * only where the profile has none. */
+export function proposalBasics(p: SourceProposal): ResumeBasic[] {
+  return p.facts.flatMap(f => (f.kind === "displayName" || f.kind === "headline" || f.kind === "linkedinUrl") && typeof f.value === "string" ? [{ id: f.factId, kind: f.kind, value: f.value }] : []);
+}
+
 /** Build accept_source from the review choices. Kept rows are selected; an edited skill or
  * project name is sent as a correction of that fact; a kept location replaces the current one. */
 export function acceptPayload(p: SourceProposal, decisions: Record<string, "keep" | "remove" | "profile" | "resume">,
   edits: Record<string, string>, profile: ManualProfile | null) {
   const shown = new Set(proposalItems(p).map(i => i.id));
-  const kept = p.facts.filter(f => shown.has(f.factId) && decisions[f.factId] !== "remove");
+  // A name, headline or link isn't on the review list, so it's taken only when asked for by id.
+  const kept = p.facts.filter(f => shown.has(f.factId) ? decisions[f.factId] !== "remove" : decisions[f.factId] === "keep");
   const corrections = kept.flatMap(f => {
     const e = edits[f.factId]?.trim();
     if (!e) return [];
@@ -262,7 +271,7 @@ export function resumeAdapters(o: {
     }
     if (!raw || raw.proposalId !== s.proposalId || raw.sourceId !== s.sourceId || !Array.isArray(raw.facts)) throw new ResumeReadError({ kind: "error", message: REQUEST_GENERIC });
     proposals.set(raw.proposalId, raw);
-    return { resumeVersionId: raw.proposalId, items: proposalItems(raw), rereadCommandId: s.commandId, ...emptyReason(raw) };
+    return { resumeVersionId: raw.proposalId, items: proposalItems(raw), basics: proposalBasics(raw), rereadCommandId: s.commandId, ...emptyReason(raw) };
   }
   const asReadError = (e: unknown) => e instanceof ResumeReadError ? e
     : new ResumeReadError({ kind: "error", message: resumeRequestCopy(e) });
@@ -302,7 +311,7 @@ export function resumeAdapters(o: {
         // would show an old "couldn't read" result instead of letting the candidate upload again.
         if (raw.facts.length === 0) continue;
         proposals.set(raw.proposalId, raw);
-        return { resumeVersionId: raw.proposalId, items: proposalItems(raw), ...emptyReason(raw) };
+        return { resumeVersionId: raw.proposalId, items: proposalItems(raw), basics: proposalBasics(raw), ...emptyReason(raw) };
       }
       return null;
     },

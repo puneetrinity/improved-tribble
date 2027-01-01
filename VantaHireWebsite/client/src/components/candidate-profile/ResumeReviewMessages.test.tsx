@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SparkAssist } from "./SparkAssist";
-import { confirmGapsOf, NO_DATES, OnboardingWizard, RESUME_UNMATCHED_COPY, RESUME_UNREADABLE_COPY, type ResumeItem } from "./OnboardingWizard";
+import { NO_DATES, OnboardingWizard, RESUME_UNMATCHED_COPY, RESUME_UNREADABLE_COPY, ResumeReviewList, type ResumeItem } from "./OnboardingWizard";
 
 let root: Root | null = null, host: HTMLDivElement | null = null;
 afterEach(() => { if (root) act(() => root!.unmount()); root = null; host?.remove(); host = null; vi.unstubAllGlobals(); });
@@ -14,9 +14,9 @@ const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 async function restore(x: { items: ResumeItem[]; unmatched?: boolean; unreadable?: boolean }) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-  await act(async () => { root!.render(<OnboardingWizard firstName="Test" imported="none" consentVersion="v" discovery="not_ready" matching="not_ready"
+  await act(async () => { root!.render(<OnboardingWizard firstName="Test" imported="none" consentVersion="v" discovery="not_ready"
     onSave={async () => ({ ok: true }) as never} onConfirm={async () => undefined}
-    readResume={async () => { throw new Error("not used"); }}
+    readResume={async () => { throw new Error("not used"); }} acceptResume={async () => { throw new Error("not used"); }}
     saved={{ profile: { displayName: "Test Person", headline: "Recruiter", linkedinUrl: null, currentLocation: null, skills: ["Sourcing"], employment: [], education: [], projects: [] } as any,
       preferences: null, answered: [], authorisation: [] }}
     pendingResume={async () => ({ resumeVersionId: "62000000-0000-4000-8000-0000000000aa", ...x })} />); });
@@ -35,28 +35,19 @@ describe("résumé review messages", () => {
   });
   it("a genuinely empty proposal can be restored and closed without an empty acceptance", async () => {
     await restore({ items: [] });
-    expect(text()).toContain("What we found in your résumé");
     expect(text()).toContain("We couldn't find anything new");
   });
   it("asks for the dates of a job whose dates could not be confirmed, and shows confirmed dates as read", async () => {
     const source = { resumeVersionId: "62000000-0000-4000-8000-0000000000aa", extractionVersion: "h" };
-    await restore({ items: [
+    const items = [
       { id: "a", source, evidence: "Engineer, Acme", kind: "employment", employer: "Acme", title: "Engineer", start: null, end: null, current: false },
       { id: "b", source, evidence: "Manager, Beta", kind: "employment", employer: "Beta", title: "Manager", start: "2022", end: "2024", current: false },
-    ] as unknown as ResumeItem[] });
+    ] as unknown as ResumeItem[];
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    await act(async () => { root!.render(<ResumeReviewList items={items} choice={{}} setChoice={() => undefined} edits={{}} setEdits={() => undefined} />); });
     expect(text()).toContain(`Engineer at Acme · ${NO_DATES}`);
     expect(text()).toContain("Manager at Beta · 2022 – 2024");
     expect(text()).not.toContain(`Manager at Beta · ${NO_DATES}`);
-  });
-});
-
-describe("what Confirm needs", () => {
-  const base = { displayName: "Test Person", headline: "", linkedinUrl: null, currentLocation: null, skills: ["Sourcing"], employment: [], education: [], projects: [] } as any;
-  it("names the missing current location, and nothing when it is complete", () => {
-    expect(confirmGapsOf(base)).toEqual(["your current city and country"]);
-    expect(confirmGapsOf({ ...base, currentLocation: { city: "Pune", countryCode: "IN", displayCountry: "India" } })).toEqual([]);
-    expect(confirmGapsOf({ ...base, currentLocation: { city: " ", countryCode: "IN", displayCountry: "India" } })).toEqual(["your current city and country"]);
-    expect(confirmGapsOf({ ...base, displayName: "" })).toEqual(["your name", "your current city and country"]);
   });
 });
 

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthContext } from "@/hooks/use-auth";
 import { CandidateSetupPage, savedFrom, toSparkEvent, type SetupDeps } from "@/pages/candidate-setup-page";
-import { payFromCompensation } from "./OnboardingWizard";
+import { AUTOSAVE_AFTER_MS } from "./OnboardingWizard";
 import { CONSENT_COPY_CURRENT_HASH } from "./consent-copy";
 import { ensureSparkFoundation } from "@/lib/candidate-profile-api";
 
@@ -48,6 +48,7 @@ async function mount(routes: Record<string, Route | Route[]>, opts: { spark?: bo
   await flush();
   return calls;
 }
+const press = async (label: string) => { const b = Array.from(document.querySelectorAll("button")).find(x => x.textContent?.trim() === label); expect(b, label).toBeTruthy(); await act(async () => { b!.click(); }); await flush(); };
 const PROFILE = "GET /api/candidate/product/profile", CONSENT = "GET /api/candidate/product/consent";
 const ACTIVATE = "POST /api/candidate/product/consent/signup-intent/activate", GRANT = "POST /api/candidate/product/consent";
 const LOOKUP = "POST /api/candidate/product/lookups", COMMANDS = "POST /api/candidate/product/profile/commands";
@@ -166,16 +167,15 @@ describe("candidate setup", () => {
     expect(text()).toContain("Let's start");
   });
 
-  it("without the profile lookup, carries on to the details step instead of a lookup that never ran", async () => {
+  it("without the profile lookup, carries on to the review screen instead of a lookup that never ran", async () => {
     const calls = await mount({ [CONSENT]: () => json(200, ACTIVE), [PROFILE]: () => json(200, profile()), [LOOKUP]: () => json(404, { code: "not_found" }) });
     // The paid lookup never starts on page load, only when the candidate presses "Let's start".
     expect(calls.some(c => c.key === LOOKUP)).toBe(false);
     await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Let's start")!.click(); }); await flush();
     expect(window.location.pathname).not.toBe("/my-dashboard");
-    expect(text()).toContain("We couldn't check your professional profile");
-    expect(document.getElementById("linkedin-url")).toBeNull();
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Skip, I'll add my details")!.click(); }); await flush();
-    expect(text()).toContain("Add your details");
+    expect(text()).toContain("We couldn't check for your profile");
+    await press("I don't have LinkedIn");
+    expect(text()).toContain("Review and publish");
   });
 
   it("shows the lookup as 'Is this you?'; yes accepts every suggestion on the server", async () => {
@@ -192,19 +192,19 @@ describe("candidate setup", () => {
       selectedFactIds: proposal.facts.map(f => f.factId), corrections: [] } });
   });
 
-  it("'This isn't me' records not_me on the server, then offers the LinkedIn lookup", async () => {
+  it("'Not me' records not_me on the server, then offers the LinkedIn lookup", async () => {
     let linkedin = false;
     const calls = await mount({ [CONSENT]: () => json(200, ACTIVE), [PROFILE]: () => json(200, profile({ draft: proposalDraft() })),
       [LOOKUP]: (init) => { if (JSON.parse(String(init!.body)).kind === "linkedin") { linkedin = true; return json(202, lookupStatus("not_found")); } return json(202, lookupStatus("review_ready", { proposalId: PROPOSAL })); },
       [`GET /api/candidate/product/sources/${ATTEMPT}/proposals/${PROPOSAL}`]: () => json(200, proposal),
       [`GET /api/candidate/product/lookups/${ATTEMPT}`]: () => json(200, lookupStatus("rejected", { reason: "not_me", canRequestLinkedin: true })), ...commandServer() });
     await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Let's start")!.click(); }); await flush();
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("This isn't me"))!.click(); }); await flush();
+    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("Not me"))!.click(); }); await flush();
     expect(calls.find(c => c.key === COMMANDS)!.body).toMatchObject({ action: "reject_source", payload: { proposalId: PROPOSAL, sourceVersion: 1, proposalHash: "c".repeat(64), reason: "not_me" } });
     expect(text()).toContain("LinkedIn profile link");
     const input = document.getElementById("linkedin-url") as HTMLInputElement;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "linkedin.com/in/synthetic-person"); input.dispatchEvent(new Event("input", { bubbles: true })); });
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("Look me up"))!.click(); }); await flush();
+    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("Find me"))!.click(); }); await flush();
     expect(linkedin).toBe(true);
     expect(calls.filter(c => c.key === LOOKUP).at(-1)!.body).toMatchObject({ kind: "linkedin", url: "https://www.linkedin.com/in/synthetic-person" });
   });
@@ -222,13 +222,13 @@ describe("candidate setup", () => {
     const calls = await mount({ [CONSENT]: () => json(200, ACTIVE),
       [PROFILE]: () => json(200, profile({ draft, preferenceDraft: { ...profile().preferenceDraft, sections } })), ...commandServer() });
     expect(calls.some(c => c.key === LOOKUP)).toBe(false);
-    expect(text()).toContain("Your skills");
+    expect(text()).toContain("Review and publish");
     expect(text()).not.toContain("Is this you?");
-    // Add a skill and continue: the saved name, headline and work history go back unchanged.
-    const input = document.querySelector('input[placeholder="Add a skill and press Enter"]') as HTMLInputElement;
+    // Add a skill: the quiet save sends the saved name, headline and work history back unchanged.
+    const input = document.querySelector('input[placeholder="Type a skill and press Enter"]') as HTMLInputElement;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Go"); input.dispatchEvent(new Event("input", { bubbles: true })); });
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }); await flush(2);
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent?.startsWith("Next"))!.click(); }); await flush();
+    await act(async () => { await new Promise(x => setTimeout(x, AUTOSAVE_AFTER_MS + 100)); }); await flush();
     const save = calls.find(c => c.key === COMMANDS)!.body;
     expect(save).toMatchObject({ action: "save_draft", expectedDraftVersion: 2 });
     expect(save.payload.profile).toMatchObject({ displayName: "Synthetic Person", headline: "Backend engineer", skills: ["Python", "Go"] });
@@ -240,30 +240,28 @@ describe("candidate setup", () => {
     expect(window.location.pathname).toBe("/my-dashboard");
   });
 
-  it("a wizard question counts as answered only when all its sections are; saved pay comes back into the pay fields", () => {
+  it("a wizard question counts as answered only when all its sections are", () => {
     const a = (value: unknown) => ({ answered: true, value });
     const p = profile({ draft: proposalDraft(), preferenceDraft: { ...profile().preferenceDraft, sections: {
       roles: a({ desiredRoles: ["X"], preferredSeniority: [] }), location: a({ mode: "anywhere" }),
       compensation: a({ mode: "target", currency: "INR", period: "annual", component: "ctc", targetMin: "2500000.00", targetMax: "3000000.00", hardMinimum: "2500000.00" }) } } });
     expect(savedFrom(p as never)!.answered).toEqual(["roles", "pay"]); // "where" needs relocation too
-    expect(payFromCompensation({ mode: "target", currency: "INR", period: "annual", component: "ctc", targetMin: "2500000.00", targetMax: "3000000.00", hardMinimum: "2500000.00" } as never))
-      .toEqual({ open: false, pay: { min: "25", max: "30", firm: true } });
-    expect(payFromCompensation({ mode: "open_to_discussion" } as never)!.open).toBe(true);
   });
 
   const start = async () => { await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Let's start")!.click(); }); await flush(); };
+  const typeLink = async () => { const input = document.getElementById("linkedin-url") as HTMLInputElement;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "linkedin.com/in/synthetic-person"); input.dispatchEvent(new Event("input", { bubbles: true })); }); };
   const base = () => ({ [CONSENT]: () => json(200, ACTIVE), [PROFILE]: () => json(200, profile()) });
 
   it("an unsettled (held) lookup is never shown as 'not found' and offers no paid retry", async () => {
     const calls = await mount({ ...base(), [LOOKUP]: () => json(202, lookupStatus("held", { reason: "outcome_unknown" })) });
     await start();
-    expect(text()).toContain("We couldn't check your professional profile");
+    expect(text()).toContain("We couldn't check for your profile");
     expect(text()).not.toContain("couldn't find");
-    expect(document.getElementById("linkedin-url")).toBeNull();
-    expect(calls.filter(c => c.key === LOOKUP)).toHaveLength(1);
-    // Never a dead end: the candidate carries on and adds their details in the wizard.
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Skip, I'll add my details")!.click(); }); await flush();
-    expect(text()).toContain("Add your details");
+    // Their link is still asked for and kept, but looking it up isn't offered or paid for.
+    await typeLink(); await press("Continue");
+    expect(text()).toContain("Review and publish");
+    expect(document.querySelector('a[href="https://www.linkedin.com/in/synthetic-person"]')).toBeTruthy();
     expect(calls.filter(c => c.key === LOOKUP)).toHaveLength(1);
   });
 
@@ -277,7 +275,7 @@ describe("candidate setup", () => {
     const calls = await mount({ ...base(), [LOOKUP]: [() => json(503, {}), () => json(202, lookupStatus("review_ready", { proposalId: PROPOSAL }))],
       [`GET /api/candidate/product/sources/${ATTEMPT}/proposals/${PROPOSAL}`]: () => json(200, proposal) });
     await start();
-    expect(text()).toContain("We couldn't check your professional profile");
+    expect(text()).toContain("We couldn't check for your profile");
     expect(text()).not.toContain("couldn't find");
     await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Try again")!.click(); }); await flush();
     const keys = calls.filter(c => c.key === LOOKUP).map(c => c.body.idempotencyKey);
@@ -286,40 +284,65 @@ describe("candidate setup", () => {
     expect(text()).toContain("Is this you?");
   });
 
-  it("a genuine miss offers LinkedIn only when the server allows it", async () => {
+  it("a genuine miss offers the LinkedIn lookup only when the server allows it, and asks for the link either way", async () => {
     await mount({ ...base(), [LOOKUP]: () => json(202, lookupStatus("not_found", { canRequestLinkedin: true })) });
     await start();
-    expect(document.getElementById("linkedin-url")).not.toBeNull();
+    expect(text()).toContain("Find me");
     act(() => root!.unmount()); root = null; host!.remove();
     await mount({ ...base(), [LOOKUP]: () => json(202, lookupStatus("not_found", { canRequestLinkedin: false })) });
     await start();
-    expect(document.getElementById("linkedin-url")).toBeNull();
-    expect(text()).toContain("We couldn't find your profile");
-    expect(text()).toContain("Add your details yourself in the next steps");
+    expect(document.getElementById("linkedin-url")).not.toBeNull();
+    expect(text()).not.toContain("Find me");
   });
 
-  it("when both lookups find nothing, the candidate types their details in the wizard and carries on", async () => {
+  it("when both lookups find nothing, two were paid for, never a third, and the link is saved", async () => {
     const calls = await mount({ ...base(), [LOOKUP]: (init) => json(202, lookupStatus("not_found", { canRequestLinkedin: JSON.parse(String(init!.body)).kind === "email" })), ...commandServer() });
-    await start();
-    const input = document.getElementById("linkedin-url") as HTMLInputElement;
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "linkedin.com/in/synthetic-person"); input.dispatchEvent(new Event("input", { bubbles: true })); });
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("Look me up"))!.click(); }); await flush();
+    await start(); await typeLink(); await press("Find me");
+    expect(calls.filter(c => c.key === LOOKUP).map(c => c.body.kind)).toEqual(["email", "linkedin"]);
+    expect(text()).toContain("We've kept your LinkedIn link");
+    await press("Back"); expect(text()).not.toContain("Find me"); await press("Continue");
     expect(calls.filter(c => c.key === LOOKUP)).toHaveLength(2);
-    expect(text()).toContain("We couldn't find your profile");
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Skip, I'll add my details")!.click(); }); await flush();
-    expect(text()).toContain("Add your details");
-    const field = (label: string) => Array.from(document.querySelectorAll("label")).find(l => l.textContent?.startsWith(label))!;
-    const type = async (label: string, value: string) => { const el = document.getElementById(field(label).htmlFor) as HTMLInputElement;
-      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true })); }); };
-    await type("Name", "Synthetic Person"); await type("Headline", "Technical recruiter");
-    const skill = document.querySelector('input[placeholder="Type a skill and press Enter"]') as HTMLInputElement;
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(skill, "Sourcing"); skill.dispatchEvent(new Event("input", { bubbles: true })); });
-    await act(async () => { skill.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }); await flush(1);
-    await act(async () => { Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Save details")!.click(); }); await flush();
-    const save = calls.find(c => c.key === COMMANDS)!.body;
-    expect(save).toMatchObject({ action: "save_draft" });
-    expect(save.payload.profile).toMatchObject({ displayName: "Synthetic Person", headline: "Technical recruiter", skills: ["Sourcing"] });
-    expect(text()).not.toContain("Add your details");
+    await act(async () => { await new Promise(x => setTimeout(x, AUTOSAVE_AFTER_MS + 100)); }); await flush();
+    expect(calls.find(c => c.key === COMMANDS)!.body).toMatchObject({ action: "save_draft", payload: { profile: { linkedinUrl: "https://www.linkedin.com/in/synthetic-person" } } });
+  });
+
+  it("coming back after pasting a link doesn't start the paid lookups again", async () => {
+    const calls = await mount({ ...base(), [PROFILE]: () => json(200, profile({ draft: { ...proposalDraft(), linkedinUrl: "https://linkedin.com/in/synthetic-person" } })) });
+    expect(text()).toContain("Review and publish");
+    expect(calls.some(c => c.key === LOOKUP)).toBe(false);
+  });
+
+  it("the whole journey: found, checked and published with nothing typed, in the order the server needs", async () => {
+    const s = { draft: 2, pref: 4, prefVersion: 0, confirmed: 0, doc: proposalDraft() as any, sections: {} as Record<string, any>, promoted: null as number | null }, actions: string[] = [], results = new Map<string, any>();
+    const value = (kind: string) => found.facts.find(f => f.kind === kind)!.value;
+    const found = { ...proposal, facts: [fact(1, "displayName", "Synthetic Person"), fact(2, "linkedinUrl", "https://linkedin.com/in/synthetic-person"), fact(3, "skill", "Python"),
+      fact(4, "currentLocation", { city: "Pune", countryCode: "IN", displayCountry: "India" }), fact(5, "employment", { employer: "Kitebyte", title: "Backend Engineer", description: "", start: { value: "2021", precision: "year" }, end: null, current: true })] };
+    const required = ["roles", "location", "arrangement", "relocation", "employment_types", "availability", "compensation"];
+    const read = () => profile({ draftVersion: s.draft, preferenceVersion: s.prefVersion, draft: s.doc, draftHash: "1".repeat(64), effectiveConsentRevision: 1,
+      preferenceDraft: { ...profile().preferenceDraft, preferenceDraftRevision: s.pref, sections: s.sections, promotedDraftRevision: s.promoted, promotedPreferenceVersion: s.promoted === null ? null : s.prefVersion },
+      capabilities: { ...profile().capabilities, discoveryBlockedReason: "consent_required", canConfirm: required.every(k => s.sections[k]?.answered) && s.promoted === s.pref, confirmBlockedReason: null } });
+    const command = (init?: RequestInit) => {
+      const b = JSON.parse(String(init!.body)), id = `50000000-0000-4000-8000-${String(results.size + 1).padStart(12, "0")}`;
+      actions.push(b.payload.section ?? b.action);
+      const stale = b.expectedDraftVersion !== s.draft || (b.schemaVersion === 3 && b.expectedPreferenceDraftRevision !== s.pref);
+      if (!stale && b.action === "accept_source") { s.draft++; s.doc = { ...s.doc, displayName: value("displayName"), linkedinUrl: value("linkedinUrl"), skills: [value("skill")], currentLocation: value("currentLocation"), employment: [{ id: ATTEMPT, ...(value("employment") as object) }] }; }
+      if (!stale && b.action === "save_preference_section") { s.pref++; s.sections[b.payload.section] = { answered: true, value: b.payload.value }; }
+      if (!stale && b.action === "promote_preferences") { s.prefVersion++; s.promoted = s.pref; }
+      if (!stale && b.action === "confirm") s.confirmed++;
+      results.set(id, { schemaVersion: b.schemaVersion, commandId: id, status: stale ? "rejected" : "applied", reason: stale ? "stale_edit" : null, draftVersion: s.draft, preferenceVersion: s.prefVersion, preferenceDraftRevision: s.pref, preferenceDraftHash: "2".repeat(64) });
+      return json(202, { schemaVersion: b.schemaVersion, commandId: id, status: "pending" });
+    };
+    const routes: Record<string, Route> = { [CONSENT]: () => json(200, ACTIVE), [PROFILE]: () => json(200, read()), [LOOKUP]: () => json(202, lookupStatus("review_ready", { proposalId: PROPOSAL })),
+      [`GET /api/candidate/product/sources/${ATTEMPT}/proposals/${PROPOSAL}`]: () => json(200, found), [COMMANDS]: command };
+    for (let i = 1; i <= 14; i++) { const id = `50000000-0000-4000-8000-${String(i).padStart(12, "0")}`; routes[`GET /api/candidate/product/profile/commands/${id}`] = () => json(200, results.get(id)); }
+    await mount(routes);
+    await start(); await press("Yes, this is me");
+    expect(text()).toContain("Once you publish, recruiters on ealana can find you.");
+    await press("Save and publish"); await flush(60);
+    expect(actions[0]).toBe("accept_source"); expect(actions.slice(1, 8).sort()).toEqual([...required].sort()); expect(actions.slice(8)).toEqual(["promote_preferences", "confirm"]);
+    expect(s.confirmed).toBe(1);
+    expect(s.sections.roles.value).toEqual({ desiredRoles: ["Backend Engineer"], preferredSeniority: [] });
+    expect(window.location.pathname + window.location.search).toBe("/my-dashboard?welcome=1");
   });
 
   // Résumé step: shown only when the server says reading is available; upload → read → review → accept_source.
@@ -351,14 +374,13 @@ describe("candidate setup", () => {
     await mount({ ...lookupYes(false), ...commandServer() });
     await start(); await yes();
     expect(text()).not.toContain("Add your résumé");
-    // The lookup supplied no current location, which Confirm requires, so details is asked next
-    // instead of being skipped (live test, 9 Nov: nothing ever asked for it).
-    expect(text()).toMatch(/(Add|Check) your details/);
-    expect(text()).toContain("Current city");
-    expect(text()).not.toContain("Your skills");
+    // The lookup supplied no current location, which the server requires, so the screen asks for it
+    // first instead of failing at the end (live test, 9 Nov: nothing ever asked for it).
+    expect(text()).toContain("Add your city to publish");
+    expect(document.querySelector("main input")).toBe(document.getElementById(Array.from(document.querySelectorAll("label")).find(l => l.textContent === "Current city")!.htmlFor));
   });
 
-  it("reads an uploaded résumé, shows the suggestions, and accepts the kept ones on the server", async () => {
+  it("reads an uploaded résumé and accepts what it adds on the server, with no list to work through", async () => {
     const calls = await mount({ ...lookupYes(true),
       ...resumeRoutes(() => json(202, rStatus("review_ready", { proposalId: RPROP }))), ...commandServer() });
     await start(); await yes();
@@ -367,15 +389,9 @@ describe("candidate setup", () => {
     expect(calls.find(c => c.key === "POST /api/candidate/product/sources/resume-snapshots")!.body).toMatchObject({ schemaVersion: 1, resumeId: 7 });
     expect(calls.find(c => c.key === "POST /api/candidate/product/sources/resume")!.body).toMatchObject({ schemaVersion: 1, sourceId: RSRC, sourceVersion: 1 });
     await next();
-    expect(text()).toContain("What we found in your résumé");
-    expect(text()).toContain("Kubernetes");
-    // Remove one suggestion, keep the other.
-    const row = Array.from(document.querySelectorAll("li")).find(li => li.textContent?.includes("Terraform"))!;
-    await act(async () => { Array.from(row.querySelectorAll("button")).find(b => b.textContent === "Remove")!.click(); }); await flush(1);
-    await next();
     const cmd = calls.filter(c => c.key === COMMANDS).map(c => c.body).find(b => b.payload?.proposalId === RPROP)!;
     expect(cmd).toMatchObject({ schemaVersion: 3, action: "accept_source", payload: { proposalId: RPROP, sourceVersion: 1, proposalHash: "d".repeat(64),
-      selectedFactIds: [resumeProposal.facts[0]!.factId], corrections: [] } });
+      selectedFactIds: resumeProposal.facts.map(f => f.factId), corrections: [] } });
   });
 
   it("a résumé that can't be read says why and offers the server's retry, re-sending nothing paid on its own", async () => {
@@ -384,19 +400,17 @@ describe("candidate setup", () => {
       [`POST /api/candidate/product/sources/resume/${RCMD}/retry`]: () => json(202, rStatus("review_ready", { proposalId: RPROP })), ...commandServer() });
     await start(); await yes();
     await pickFile();
-    await next();
     expect(calls.filter(c => c.key === "POST /api/candidate/product/sources/resume")).toHaveLength(1);
     const again = Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Try again");
     expect(again).toBeDefined();
     await act(async () => { again!.click(); }); await flush();
     expect(calls.find(c => c.key === `POST /api/candidate/product/sources/resume/${RCMD}/retry`)!.body).toMatchObject({ schemaVersion: 1, retryOfCommandId: RCMD });
-    expect(text()).toContain("Kubernetes");
+    expect(text()).toContain("We've read your résumé");
   });
 
-  it("deal-breakers never go out as a plain save (they need the server's preview); résumé review isn't a save either", () => {
-    expect(() => toSparkEvent({ kind: "dealbreakers", baseVersion: "5", exclusions: [], notes: [{ id: "n", text: "No night shifts" }], idempotencyKey: "k" })).toThrow("use_saveDealbreakers");
-    expect(() => toSparkEvent({ kind: "dealbreakers", baseVersion: "5", exclusions: [{ kind: "remote_only" } as never], notes: [], idempotencyKey: "k" })).toThrow("use_saveDealbreakers");
-    expect(() => toSparkEvent({ kind: "resume_review", resumeVersionId: "r", status: "reviewed", decisions: {}, edits: {}, idempotencyKey: "k" })).toThrow("not_supported");
+  it("each wizard save maps to exactly the command it names", () => {
+    expect(toSparkEvent({ kind: "preference_sections", preferences: {} as never, sections: ["roles"], idempotencyKey: "k" })).toEqual({ kind: "preference_sections", preferences: {}, sections: ["roles"] });
+    expect(toSparkEvent({ kind: "work_authorisation", entries: [], idempotencyKey: "k" })).toEqual({ kind: "work_authorisation", entries: [] });
   });
 });
 

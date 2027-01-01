@@ -28,6 +28,43 @@ function fixture(){
  return {call,deps,view,calls,called:()=>called,reads:()=>privacyReads,disable:()=>{enabled=false;}};
 }
 const path='/api/candidate/jobs-connect/';
+async function readiness(f:ReturnType<typeof fixture>,nonce:string){
+ const endpoint='/api/internal/jobs-readiness',key='k'.repeat(64),origin='https://website.example',body={userId:1,authVersion:2,subject:'s'};
+ const oldKey=process.env.JOBS_MCP_BRIDGE_KEY,oldOrigin=process.env.JOBS_MCP_WEBSITE_URL;
+ process.env.JOBS_MCP_BRIDGE_KEY=key;process.env.JOBS_MCP_WEBSITE_URL=origin;
+ const lines:string[]=[],log=console.log;console.log=(l:string)=>{lines.push(l);};
+ try{
+  const stamp=String(Date.now());
+  const r=await f.call('POST',endpoint,body,{headers:{'x-jobs-time':stamp,'x-jobs-nonce':nonce,'x-jobs-signature':signature(key,endpoint,stamp,JSON.stringify(body),origin,nonce)}});
+  return {...r,lines};
+ }finally{
+  console.log=log;
+  if(oldKey===undefined)delete process.env.JOBS_MCP_BRIDGE_KEY;else process.env.JOBS_MCP_BRIDGE_KEY=oldKey;
+  if(oldOrigin===undefined)delete process.env.JOBS_MCP_WEBSITE_URL;else process.env.JOBS_MCP_WEBSITE_URL=oldOrigin;
+ }
+}
+test('jobs-readiness: finished onboarding without a LinkedIn link is eligible',async()=>{
+ const f=fixture();const person={...f.view.confirmedProfile,linkedinUrl:null};Object.assign(f.view,{confirmedProfile:person,draft:person});
+ const r=await readiness(f,'a'.repeat(48));assert.equal(r.status,200);
+ assert.deepEqual(r.result,{subject:'subject',auth_generation:'2',eligible:true,reason:'ready'});
+});
+test('jobs-readiness: an incomplete profile or changes waiting are not eligible',async()=>{
+ const person=fixture().view.confirmedProfile;let n=0;
+ for(const change of [{confirmedProfile:{...person,skills:[]}},{confirmedProfile:{...person,currentLocation:null}},{preferences:null},{profileVersion:0}]){
+  const f=fixture();Object.assign(f.view,change);
+  const r=await readiness(f,String(n++).repeat(48));assert.equal(r.status,200);
+  assert.deepEqual(r.result,{subject:'subject',auth_generation:'2',eligible:false,reason:'onboarding_required'});
+ }
+ const f=fixture();f.deps.owner=async()=>({subjectId:'subject',bindingId:'binding',pendingCommands:[{}],hasMorePendingCommands:false}) as never;
+ assert.equal(((await readiness(f,'9'.repeat(48))).result as {eligible:boolean}).eligible,false);
+});
+test('jobs-readiness logs how long the replay callback took, and no account data',async()=>{
+ const f=fixture();const r=await readiness(f,'b'.repeat(48));assert.equal(r.status,200);
+ const replay=r.lines.map(l=>JSON.parse(l)).filter(l=>l.event==='jobs_readiness_replay_timing');
+ assert.equal(replay.length,1);assert.deepEqual(Object.keys(replay[0]).sort(),['event','replay_ms']);
+ assert.equal(Number.isSafeInteger(replay[0].replay_ms)&&replay[0].replay_ms>=0,true);
+ assert.equal(r.lines.some(l=>/subject|binding|Example|user@|bbbb/.test(l)),false);
+});
 test('issuer finish actor passes the real strict owner repository without forwarding subject',async()=>{
  const f=fixture(),endpoint='/api/internal/jobs-readiness',key='k'.repeat(64),origin='https://website.example';
  const body={userId:1,authVersion:2,subject:'issuer-subject-not-an-authority-input'};
