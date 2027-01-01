@@ -115,6 +115,8 @@ describe.skipIf(!socket)('foundation actual Flow release and runtime authority',
       await holder.query('ROLLBACK');
       // Nothing was recorded by the refused claims: the nonce is still free.
       expect(await nonceClaim(one(reader))(stuck)).toBe(true);
+      // Leave the table as the retention checks below expect it.
+      await holder.query('DELETE FROM public.jobs_readiness_nonces WHERE nonce=$1',[stuck]);
     }finally{await holder.end();}
     // A changed routine body keeps every permission intact but no longer matches the pinned definition.
     const tamper=await connect(owner);
