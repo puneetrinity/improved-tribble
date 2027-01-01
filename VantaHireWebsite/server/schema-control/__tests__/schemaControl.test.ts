@@ -14,7 +14,7 @@ import {
   safeTargetFingerprint,
   TargetIdentityError,
 } from "../targetIdentity";
-import {
+import { JOBS_READINESS_CATALOG_MD5,
   assertSchemaReady,
   FLOW_CRITICAL_POSTCONDITIONS,
   SchemaNotReadyError,
@@ -314,12 +314,12 @@ describe("read-only readiness", () => {
       (postcondition) => postcondition.name === "Jobs readiness replay store is owner-only with one runtime routine",
     )!.check;
     const seen: { text: string; params?: readonly unknown[] }[] = [];
-    const pg = (present: boolean, privileges: unknown): PgLike => ({
+    const pg = (present: boolean, privileges: unknown, digest: unknown = JOBS_READINESS_CATALOG_MD5): PgLike => ({
       async query(text: string, params?: readonly unknown[]) {
         seen.push({ text, params });
         if (text.includes("current_user AS role")) return { rows: [{ role: "flow_runtime" }] };
         if (text.includes("to_regclass('public.jobs_readiness_nonces')")) return { rows: [{ present: present ? "jobs_readiness_nonces" : null }] };
-        return { rows: [{ privileges }] };
+        return { rows: [{ digest, privileges }] };
       },
     });
     await expect(check(pg(true, true))).resolves.toBe(true);
@@ -335,6 +335,10 @@ describe("read-only readiness", () => {
     // Missing objects, a refused catalog answer or anything but true fail closed at startup.
     await expect(check(pg(false, true))).resolves.toBe(false);
     for (const answer of [false, null, undefined, "true"]) await expect(check(pg(true, answer))).resolves.toBe(false);
+    // Correct permissions around a changed definition still fail: the digest is pinned.
+    for (const digest of ["0".repeat(32), "", null, 0]) await expect(check(pg(true, true, digest))).resolves.toBe(false);
+    expect(catalog.text).toContain("pg_get_functiondef(p.oid)");
+    expect(catalog.text).toContain(") AS digest,");
   });
 
   it("checks the delivery relation, three fenced functions, and exact runtime ACL read-only", async () => {

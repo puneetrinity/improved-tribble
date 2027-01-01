@@ -102,6 +102,12 @@ export async function consentV2PrivilegesReady(pg:PgLike,role:string,required:bo
 const FOUNDATION_PRIVILEGE_ANCHOR=" NOT EXISTS(SELECT 1 FROM relations c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'])";
 const FOUNDATION_PRIVILEGE_SQL=FOUNDATION_CATALOG_SQL.slice(FOUNDATION_CATALOG_SQL.indexOf(FOUNDATION_PRIVILEGE_ANCHOR));
 if(!FOUNDATION_PRIVILEGE_SQL.startsWith(FOUNDATION_PRIVILEGE_ANCHOR)||!FOUNDATION_PRIVILEGE_SQL.endsWith(' AS privileges'))throw Error('foundation_privilege_sql_drift');
+// The same table facts the foundation digest records (columns, constraints, indexes, policies),
+// taken verbatim so the two cannot drift apart.
+const FOUNDATION_TABLE_FACTS=FOUNDATION_CATALOG_SQL.slice(FOUNDATION_CATALOG_SQL.indexOf("'tables',")+"'tables',".length,FOUNDATION_CATALOG_SQL.indexOf(",\n 'routines'"));
+if(!FOUNDATION_TABLE_FACTS.startsWith('(SELECT jsonb_agg(jsonb_build_array(c.relname,')||!FOUNDATION_TABLE_FACTS.endsWith('FROM relations c)'))throw Error('foundation_table_facts_sql_drift');
+/** Pinned definition of the nonce table and the claim routine. A changed routine body, column, constraint, index or policy changes it. */
+export const JOBS_READINESS_CATALOG_MD5='pending-first-hosted-run';
 export const JOBS_READINESS_CATALOG_SQL=`WITH relations AS (
  SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname='public' AND c.relname=ANY($3::text[]) AND c.relkind IN ('r','p','v','m','f')
@@ -109,7 +115,11 @@ export const JOBS_READINESS_CATALOG_SQL=`WITH relations AS (
  SELECT p.* FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
  WHERE n.nspname='public' AND p.proname LIKE 'flow_jobs_readiness_%'
 )
-SELECT (SELECT count(*) FROM relations)=cardinality($3::text[])
+SELECT md5(jsonb_build_object(
+ 'tables',${FOUNDATION_TABLE_FACTS},
+ 'routines',(SELECT jsonb_agg(jsonb_build_array(p.oid::regprocedure::text,p.prosecdef,p.provolatile,p.proconfig,pg_get_functiondef(p.oid)) ORDER BY p.oid::regprocedure::text COLLATE "C") FROM routines p)
+)::text) AS digest,
+ (SELECT count(*) FROM relations)=cardinality($3::text[])
  AND (SELECT count(*) FROM routines)=cardinality($2::text[])
  AND NOT EXISTS(SELECT 1 FROM relations c WHERE c.relkind<>'r' OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity
   OR (SELECT count(*) FROM pg_policy p WHERE p.polrelid=c.oid)<>1
@@ -123,7 +133,7 @@ export async function jobsReadinessPrivilegesReady(pg:PgLike,role:string,require
  const present=await pg.query("SELECT to_regclass('public.jobs_readiness_nonces') AS present");
  if(!present.rows[0]?.present)return !required;
  const result=await pg.query(JOBS_READINESS_CATALOG_SQL,[role,[...JOBS_READINESS_FUNCTIONS],[...JOBS_READINESS_TABLES]]);
- return result.rows[0]?.privileges===true;
+ return result.rows[0]?.digest===JOBS_READINESS_CATALOG_MD5&&result.rows[0]?.privileges===true;
 }
 
 // Owner-private helpers share the same deny-runtime treatment as trigger functions.

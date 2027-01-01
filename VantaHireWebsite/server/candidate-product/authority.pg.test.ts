@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {mkdtempSync,readdirSync,copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {runReleaseMigration,type MigrationClient} from '../schema-control/runner';
 import {provisionRuntimeRole} from '../schema-control/runtimeRole';
-import {assertSchemaReady,FLOW_CRITICAL_POSTCONDITIONS,foundationPrivilegesReady,jobsReadinessPrivilegesReady,SOURCE_CATALOG_SQL} from '../schema-control/readiness';
+import {assertSchemaReady,FLOW_CRITICAL_POSTCONDITIONS,foundationPrivilegesReady,jobsReadinessPrivilegesReady,JOBS_READINESS_CATALOG_SQL,JOBS_READINESS_CATALOG_MD5,SOURCE_CATALOG_SQL} from '../schema-control/readiness';
 import {SOURCE_RUNTIME_FUNCTIONS} from './source-repository';
 import {FOUNDATION_TABLES,FOUNDATION_FUNCTIONS,FOUNDATION_OWNER_FUNCTIONS} from './contracts';
 import {JOBS_READINESS_TABLES,JOBS_READINESS_FUNCTIONS,nonceClaim} from '../jobs-access/replay';
@@ -70,7 +70,11 @@ describe.skipIf(!socket)('foundation actual Flow release and runtime authority',
       await expect(reader.query(`DELETE FROM public.${table}`)).rejects.toMatchObject({code:'42501'});
       await expect(reader.query(`TRUNCATE public.${table}`)).rejects.toMatchObject({code:'42501'});
     }
-    const claim=nonceClaim(reader as never),first=fresh();
+    // One dedicated connection stands in for the pool: the claim runs its three statements on it.
+    const one=(c:{query:(t:string,v?:unknown[])=>Promise<{rows:unknown[]}>})=>({connect:async()=>({query:(t:string,v?:unknown[])=>c.query(t,v),release(){}})});
+    // The pinned definition: columns, constraint, indexes, policy and the routine's exact body.
+    expect((await reader.query(JOBS_READINESS_CATALOG_SQL,[runtime,[...JOBS_READINESS_FUNCTIONS],[...JOBS_READINESS_TABLES]])).rows[0]).toEqual({digest:JOBS_READINESS_CATALOG_MD5,privileges:true});
+    const claim=nonceClaim(one(reader)),first=fresh();
     expect(first).toMatch(/^[a-f0-9]{48}$/);
     expect(await claim(first)).toBe(true);
     expect(await claim(first)).toBe(false);
@@ -80,13 +84,52 @@ describe.skipIf(!socket)('foundation actual Flow release and runtime authority',
     await expect(reader.query('SELECT public.flow_jobs_readiness_nonce_claim(NULL) AS result')).rejects.toMatchObject({code:'22023'});
     // The claim is a committed row, not session state: a new connection sees it.
     const second=await connect(runtime);
-    try{expect(await nonceClaim(second as never)(first)).toBe(false);}finally{await second.end();}
+    try{expect(await nonceClaim(one(second))(first)).toBe(false);}finally{await second.end();}
     // Five connections present one nonce at the same moment: exactly one is accepted.
     const contested=fresh(),racers=await Promise.all([1,2,3,4,5].map(()=>connect(runtime)));
     try{
-      const answers=await Promise.all(racers.map(c=>nonceClaim(c as never)(contested)));
+      const answers=await Promise.all(racers.map(c=>nonceClaim(one(c))(contested)));
       expect(answers.filter(a=>a===true)).toHaveLength(1);expect(answers.filter(a=>a===false)).toHaveLength(4);
     }finally{await Promise.all(racers.map(c=>c.end()));}
+    // The database's own time limit is set before the claim runs, so it really does cut a stuck claim off.
+    // An uncommitted insert of the same nonce makes the claim wait; with the statement limit at 300 ms
+    // (well under the routine's own one-second lock limit) only a limit set beforehand can end it this early.
+    const holder=await connect(owner),stuck=fresh();
+    try{
+      await holder.query('BEGIN');await holder.query('INSERT INTO public.jobs_readiness_nonces(nonce) VALUES($1)',[stuck]);
+      const waiter=await connect(runtime);let destroyed:unknown='not released';
+      try{
+        const began=Date.now();
+        await expect(nonceClaim({connect:async()=>({query:(t:string,v?:unknown[])=>waiter.query(t,v),release(d?:boolean|Error){destroyed=d;}})},
+          {acquireMs:1000,statementMs:300,lockMs:60000,totalMs:5000})(stuck)).rejects.toMatchObject({code:'57014'});
+        expect(Date.now()-began).toBeLessThan(900);expect(destroyed).toBe(true);
+      }finally{await waiter.end();}
+      // And the lock limit on its own: a generous statement limit, a 300 ms lock limit.
+      const waiter2=await connect(runtime);
+      try{
+        const began=Date.now();
+        await expect(nonceClaim(one(waiter2),{acquireMs:1000,statementMs:60000,lockMs:300,totalMs:5000})(stuck)).rejects.toMatchObject({code:'55P03'});
+        expect(Date.now()-began).toBeLessThan(900);
+      }finally{await waiter2.end();}
+      await holder.query('ROLLBACK');
+      // Nothing was recorded by the refused claims: the nonce is still free.
+      expect(await nonceClaim(one(reader))(stuck)).toBe(true);
+    }finally{await holder.end();}
+    // A changed routine body keeps every permission intact but no longer matches the pinned definition.
+    const tamper=await connect(owner);
+    try{
+      const original=(await tamper.query("SELECT pg_get_functiondef('public.flow_jobs_readiness_nonce_claim(text)'::regprocedure) AS def")).rows[0].def as string;
+      expect(original).toContain('RETURN inserted=1;');
+      await tamper.query(original.replace('RETURN inserted=1;','RETURN true;'));
+      expect(await jobsReadinessPrivilegesReady(reader,runtime,true)).toBe(false);
+      await tamper.query(original);
+      expect(await jobsReadinessPrivilegesReady(reader,runtime,true)).toBe(true);
+      // So does a changed table: here, the index the cleanup relies on.
+      await tamper.query('DROP INDEX public.jobs_readiness_nonces_seen_at');
+      expect(await jobsReadinessPrivilegesReady(reader,runtime,true)).toBe(false);
+      await tamper.query('CREATE INDEX jobs_readiness_nonces_seen_at ON public.jobs_readiness_nonces(seen_at)');
+      expect(await jobsReadinessPrivilegesReady(reader,runtime,true)).toBe(true);
+    }finally{await tamper.end();}
     const admin2=await connect(owner);
     try{
       const rows=async()=>(await admin2.query('SELECT nonce FROM public.jobs_readiness_nonces ORDER BY nonce')).rows.map((r:any)=>r.nonce);
