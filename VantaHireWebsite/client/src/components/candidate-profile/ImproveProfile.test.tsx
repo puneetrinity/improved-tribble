@@ -180,6 +180,15 @@ describe("connecting an assistant", () => {
     await render(<ConnectAssistant userId={1} spark={spark({ draft: bare, confirmedProfile: bare })} onReview={vi.fn()} />);
     expect(text()).not.toContain("LinkedIn"); expect(text()).toContain("isn't ready to connect yet");
   });
+  it("coming back to the tab after connecting in another one shows the new connection", async () => {
+    let list: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: any) => String(u).includes("csrf") ? json(200, { token: "t" }) : String(u).endsWith("/jobs-access") ? json(200, ready) : json(200, { connections: list })));
+    await render(<ConnectAssistant userId={1} spark={spark()} onReview={vi.fn()} />);
+    expect(text()).toContain("None yet");
+    list = [{ grant_id: "g1", client_name: "ChatGPT", expires_at: "2027-02-01T00:00:00Z" }];
+    await act(async () => { window.dispatchEvent(new Event("focus")); }); await act(async () => { await new Promise(r => setTimeout(r, 0)); }); await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(text()).toContain("ChatGPT"); expect(text()).not.toContain("None yet");
+  });
   it("says what else is in the way: an unfinished profile, or changes to confirm", async () => {
     api({ eligible: false }); await render(<ConnectAssistant userId={1} spark={spark({ profileVersion: 0, confirmedProfile: null })} onReview={vi.fn()} />);
     expect(document.querySelector('a[href="/candidate-setup"]')).toBeTruthy(); act(() => root!.unmount()); host!.remove();

@@ -234,7 +234,7 @@ function FindJobs({ matching, publicJobs, recommendations, publicJobsState = "re
           <StillWorking active={!!loadingMoreJobs} />
         </div>
       )}
-      {shown.length === 0 && <p className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">{q.trim() ? `No jobs match "${q}". Try a different word.` : "No open jobs right now. Check back soon."}</p>}
+      {shown.length === 0 && <p className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">{q.trim() ? `No jobs match "${q}". Try a different word.` : "No jobs posted directly on ealana yet. Connect an AI assistant above to search millions of jobs from other employers."}</p>}
       </>}
     </section>
   );

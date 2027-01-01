@@ -41,6 +41,12 @@ describe("portal job search", () => {
     expect(onLoadMoreJobs).toHaveBeenCalledTimes(1);
   });
 
+  it("an empty list says no employer has posted here yet and points to the assistant search", async () => {
+    await mount({ publicJobs: [] });
+    expect(host!.textContent).toContain("No jobs posted directly on ealana yet.");
+    expect(host!.textContent).toContain("millions of jobs");
+    expect(host!.textContent).not.toContain("No open jobs right now");
+  });
   it("shows loading and failure states instead of '0 jobs', and an empty company line is left out", async () => {
     await mount({ publicJobs: [], publicJobsState: "loading" });
     expect(host!.querySelector('[aria-label="Loading jobs"]')).not.toBeNull();

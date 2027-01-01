@@ -21,6 +21,7 @@ import { PreferencesForm } from "./PreferencesForm";
 import { SaveStatus, type SaveState } from "./SaveStatus";
 import { ReauthDialog } from "./SparkStates";
 import { DEALBREAKERS_HELP, DEALBREAKERS_TITLE, DealbreakersEditor, DealbreakersSummary, dealbreakersFrom, type DealbreakerState } from "./DealbreakersPanel";
+import { allConfirmed } from "./ImproveProfile";
 
 export const PROFILE_QUERY_KEY = ["/api/candidate/product/profile"] as const;
 /** Poll only while publication is catching up, for at most a minute per pending version. */
@@ -33,6 +34,7 @@ export function publicationPoll(data: ProfileLoad | undefined, window: { current
 export const CONFIRM_NOTE = "Confirming saves this as your profile. Employers can't see it yet.";
 /** Shown instead when the profile is already published: confirming changes what employers see. */
 export const CONFIRM_NOTE_PUBLISHED = "Confirming updates the profile employers see.";
+export const NOTHING_TO_CONFIRM = "Nothing to confirm. Your profile is up to date.";
 export const SAVE_FIRST = "Save your changes first. Confirming uses your saved details, not unsaved edits.";
 
 type Deps = { load?: (() => Promise<ProfileLoad>) | undefined; command?: Parameters<typeof useProfileCommand>[1] | undefined;
@@ -165,7 +167,9 @@ function Ready({ profile, cmd: base, spark, refresh, syncing, resolution }: { pr
   const needsPassword = !!profile.spark && caps.confirmBlockedReason === "recent_auth_required";
   const canConfirm = caps.canConfirm || (!!profile.spark && (caps.confirmBlockedReason === "preferences_not_promoted" || needsPassword));
   const confirmSpark = async () => { if ((await spark.confirm(profile.spark!)) === "reauth") setReauth(true); };
-  const confirmDisabled = !canConfirm || cmd.busy || syncing || unsaved || !profile.draftHash;
+  // The server's own proof that these exact versions are confirmed, and nothing is waiting: there is nothing to press for.
+  const upToDate = !!profile.spark && allConfirmed(profile.spark) && !profile.spark.pendingCommands.length && !profile.spark.hasMorePendingCommands && !needsPassword;
+  const confirmDisabled = !canConfirm || cmd.busy || syncing || unsaved || !profile.draftHash || upToDate;
   const shown = profile.draft ?? profile.confirmedProfile;
   // The LinkedIn photo is the candidate's own: shown here only, never in the employer preview.
   const photoUrl = (shown as { photoUrl?: string | null } | null)?.photoUrl ?? null;
@@ -198,12 +202,13 @@ function Ready({ profile, cmd: base, spark, refresh, syncing, resolution }: { pr
         </div>
         <div className="flex flex-col gap-1.5 md:items-end">
           <Button type="button" className="min-h-11 cursor-pointer" disabled={confirmDisabled}
-            aria-describedby={blocked ? "confirm-blocked" : unsaved ? "confirm-unsaved" : "confirm-note"}
+            aria-describedby={blocked ? "confirm-blocked" : unsaved ? "confirm-unsaved" : upToDate ? "confirm-done" : "confirm-note"}
             onClick={() => void (profile.spark ? (needsPassword ? setReauth(true) : confirmSpark())
               : cmd.run(body("confirm", { draftHash: profile.draftHash, consentVersion: profile.confirmedConsentVersion ?? 0 })))}>
             <BadgeCheck className="mr-2 h-4 w-4" aria-hidden />{confirmed ? "Confirm changes" : "Confirm profile"}
           </Button>
-          <p id="confirm-note" className="text-xs text-muted-foreground md:text-right">{profile.publicationActive ? CONFIRM_NOTE_PUBLISHED : CONFIRM_NOTE}</p>
+          {upToDate ? <p id="confirm-done" className="text-xs text-muted-foreground md:text-right">{NOTHING_TO_CONFIRM}</p>
+            : <p id="confirm-note" className="text-xs text-muted-foreground md:text-right">{profile.publicationActive ? CONFIRM_NOTE_PUBLISHED : CONFIRM_NOTE}</p>}
           {blocked && <p id="confirm-blocked" className="text-xs text-muted-foreground md:text-right">{CAPABILITY_COPY[caps.confirmBlockedReason!] ?? CAPABILITY_COPY.feature_unavailable}</p>}
           {canConfirm && unsaved && <p id="confirm-unsaved" className="text-xs text-muted-foreground md:text-right">{SAVE_FIRST}</p>}
         </div>

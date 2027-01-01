@@ -47,6 +47,14 @@ export function ConnectAssistant({ userId, spark, onReview }: { userId: number; 
   // A newly published profile (a link just added, say) can change the answer.
   const version = spark?.profileVersion;
   useEffect(() => { if (version && access.data?.eligible === false) void access.refetch(); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Connecting happens in another tab or app. Coming back here re-reads the list.
+  const listed = access.data !== undefined && access.data !== null;
+  useEffect(() => {
+    if (!listed) return;
+    const again = () => { if (document.visibilityState === "visible") void connections.refetch(); };
+    window.addEventListener("focus", again); document.addEventListener("visibilitychange", again);
+    return () => { window.removeEventListener("focus", again); document.removeEventListener("visibilitychange", again); };
+  }, [listed]); // eslint-disable-line react-hooks/exhaustive-deps
   async function disconnect(id: string) {
     if (disconnecting) return; setDisconnecting(id); setMessage("Disconnecting…");
     try {

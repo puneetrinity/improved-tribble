@@ -594,6 +594,24 @@ describe("CareerProfilePanel on a spark profile", () => {
     expect(text()).not.toContain(CONFIRM_NOTE);
   });
 
+  it("with everything already confirmed the button is off and says there is nothing to confirm", async () => {
+    const done = sparkRead({ profileVersion: 1, preferenceVersion: 1, confirmedProfile: draft, publicationActive: true, missingFields: [],
+      preferenceDraft: { ...sparkRead().preferenceDraft, promotedDraftRevision: 4, promotedPreferenceVersion: 1 },
+      capabilities: { ...sparkRead().capabilities, canConfirm: true, confirmBlockedReason: null, canDiscover: true } });
+    route("GET", BASE, () => ({ status: 200, body: done }));
+    await mountSpark();
+    expect(button(/^Confirm changes$/).disabled).toBe(true);
+    expect(text()).toContain("Nothing to confirm. Your profile is up to date.");
+  });
+  it("a saved change that is not confirmed yet keeps the button on", async () => {
+    const edited = sparkRead({ profileVersion: 1, preferenceVersion: 1, confirmedProfile: { ...draft, headline: "Old headline" }, publicationActive: true, missingFields: [],
+      preferenceDraft: { ...sparkRead().preferenceDraft, promotedDraftRevision: 4, promotedPreferenceVersion: 1 },
+      capabilities: { ...sparkRead().capabilities, canConfirm: true, confirmBlockedReason: null, canDiscover: true } });
+    route("GET", BASE, () => ({ status: 200, body: edited }));
+    await mountSpark();
+    expect(button(/^Confirm changes$/).disabled).toBe(false);
+    expect(text()).not.toContain("Nothing to confirm.");
+  });
   it("reads the v3 profile: answered sections show, unanswered ones say Not answered, gaps read plainly", async () => {
     route("GET", BASE, () => ({ status: 200, body: sparkRead() }));
     await mountSpark();
