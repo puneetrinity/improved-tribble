@@ -9,7 +9,7 @@ export type NonceClaim=(nonce:string)=>Promise<boolean>;
 type ReplayClient={query(text:string,values?:unknown[]):Promise<{rows:unknown[]}>;release(destroy?:boolean|Error):void};
 /** A connection pool. The claim needs one connection for three statements, so the limits below apply to the claim itself. */
 export type ReplayPool={connect():Promise<ReplayClient>};
-export const CLAIM_LIMITS={acquireMs:1000,statementMs:2000,lockMs:1000,totalMs:3000} as const;
+export const CLAIM_LIMITS={acquireMs:1000,statementMs:2000,totalMs:3000} as const;
 
 /** Unset or empty keeps today's behaviour. Anything unrecognised is refused. */
 export function replayMode(value:string|undefined):ReplayMode{
@@ -25,12 +25,13 @@ export function replayMode(value:string|undefined):ReplayMode{
  *
  * Three limits, all enforced rather than hoped for:
  *  - waiting for a connection: `acquireMs`; a connection that arrives later is handed straight back.
- *  - the database's own limits, set on the transaction BEFORE the claim runs (a limit set inside the
- *    function would not apply to the statement that called it): `statementMs` and `lockMs`.
+ *  - the database's own statement limit, set on the transaction BEFORE the claim runs (one set inside
+ *    the function would not apply to the statement that called it): `statementMs`. Waiting on another
+ *    transaction's lock is limited to one second by the function itself, which does take effect there.
  *  - everything together: `totalMs`; past it the connection is destroyed, not returned, so nothing of
  *    this claim is left running on a connection someone else will use.
  */
-export function nonceClaim(pool:ReplayPool,limits:{acquireMs:number;statementMs:number;lockMs:number;totalMs:number}=CLAIM_LIMITS):NonceClaim{
+export function nonceClaim(pool:ReplayPool,limits:{acquireMs:number;statementMs:number;totalMs:number}=CLAIM_LIMITS):NonceClaim{
  for(const v of Object.values(limits))if(!Number.isSafeInteger(v)||v<1)throw Error('invalid_claim_limits');
  return async nonce=>{
   let waiting:ReturnType<typeof setTimeout>|undefined,overall:ReturnType<typeof setTimeout>|undefined;
@@ -46,7 +47,7 @@ export function nonceClaim(pool:ReplayPool,limits:{acquireMs:number;statementMs:
   let broken=true;
   try{
    const work=(async()=>{
-    await client.query(`BEGIN; SET LOCAL statement_timeout=${limits.statementMs}; SET LOCAL lock_timeout=${limits.lockMs}`);
+    await client.query(`BEGIN; SET LOCAL statement_timeout=${limits.statementMs}`);
     const result=await client.query('SELECT public.flow_jobs_readiness_nonce_claim($1) AS result',[nonce]);
     if(result.rows.length!==1)throw Error('invalid_result');
     const value=(result.rows[0] as {result?:unknown}).result;

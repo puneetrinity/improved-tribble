@@ -102,15 +102,15 @@ describe.skipIf(!socket)('foundation actual Flow release and runtime authority',
       try{
         const began=Date.now();
         await expect(nonceClaim({connect:async()=>({query:(t:string,v?:unknown[])=>waiter.query(t,v),release(d?:boolean|Error){destroyed=d;}})},
-          {acquireMs:1000,statementMs:300,lockMs:60000,totalMs:5000})(stuck)).rejects.toMatchObject({code:'57014'});
+          {acquireMs:1000,statementMs:300,totalMs:5000})(stuck)).rejects.toMatchObject({code:'57014'});
         expect(Date.now()-began).toBeLessThan(900);expect(destroyed).toBe(true);
       }finally{await waiter.end();}
-      // And the lock limit on its own: a generous statement limit, a 300 ms lock limit.
+      // With a generous statement limit the routine's own one-second lock limit ends the wait instead.
       const waiter2=await connect(runtime);
       try{
         const began=Date.now();
-        await expect(nonceClaim(one(waiter2),{acquireMs:1000,statementMs:60000,lockMs:300,totalMs:5000})(stuck)).rejects.toMatchObject({code:'55P03'});
-        expect(Date.now()-began).toBeLessThan(900);
+        await expect(nonceClaim(one(waiter2),{acquireMs:1000,statementMs:60000,totalMs:5000})(stuck)).rejects.toMatchObject({code:'55P03'});
+        const took=Date.now()-began;expect(took).toBeGreaterThanOrEqual(900);expect(took).toBeLessThan(2500);
       }finally{await waiter2.end();}
       await holder.query('ROLLBACK');
       // Nothing was recorded by the refused claims: the nonce is still free.

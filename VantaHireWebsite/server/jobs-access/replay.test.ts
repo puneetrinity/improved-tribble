@@ -16,7 +16,7 @@ const rows=(result:unknown[])=>(text:string)=>({rows:text.startsWith('SELECT')?r
 test('the database limits are set on the transaction before the claim runs, then it commits',async()=>{
  const p=pool(rows([{result:true}]));
  assert.equal(await nonceClaim(p)(N),true);
- assert.deepEqual(p.seen,[['BEGIN; SET LOCAL statement_timeout=2000; SET LOCAL lock_timeout=1000',undefined],
+ assert.deepEqual(p.seen,[['BEGIN; SET LOCAL statement_timeout=2000',undefined],
   ['SELECT public.flow_jobs_readiness_nonce_claim($1) AS result',[N]],['COMMIT',undefined]]);
  assert.deepEqual(p.released,[false]);
  const dup=pool(rows([{result:false}]));assert.equal(await nonceClaim(dup)(N),false);assert.deepEqual(dup.released,[false]);
@@ -35,16 +35,16 @@ test('a database error at any step refuses and destroys the connection',async()=
 });
 test('no connection in time refuses, and a connection that arrives late is handed back unused',async()=>{
  const p=pool(rows([{result:true}]),60);const started=Date.now();
- await assert.rejects(nonceClaim(p,{acquireMs:10,statementMs:2000,lockMs:1000,totalMs:3000})(N),/replay_claim_no_connection/);
+ await assert.rejects(nonceClaim(p,{acquireMs:10,statementMs:2000,totalMs:3000})(N),/replay_claim_no_connection/);
  assert.equal(Date.now()-started<50,true);
  await new Promise(r=>setTimeout(r,80));
  assert.deepEqual(p.released,[undefined]);assert.deepEqual(p.seen,[]);
 });
 test('a claim that never answers is abandoned at the overall limit and its connection destroyed',async()=>{
  const p=pool(text=>text.startsWith('SELECT')?new Promise(()=>{}):{rows:[]});const started=Date.now();
- await assert.rejects(nonceClaim(p,{acquireMs:1000,statementMs:2000,lockMs:1000,totalMs:20})(N),/replay_claim_timeout/);
+ await assert.rejects(nonceClaim(p,{acquireMs:1000,statementMs:2000,totalMs:20})(N),/replay_claim_timeout/);
  assert.equal(Date.now()-started<500,true);assert.deepEqual(p.released,[true]);
 });
 test('nonsense limits are refused when the claim is built',()=>{
- for(const bad of [0,-1,1.5,Number.NaN])assert.throws(()=>nonceClaim(pool(rows([])),{acquireMs:bad,statementMs:1,lockMs:1,totalMs:1}),/invalid_claim_limits/);
+ for(const bad of [0,-1,1.5,Number.NaN])assert.throws(()=>nonceClaim(pool(rows([])),{acquireMs:bad,statementMs:1,totalMs:1}),/invalid_claim_limits/);
 });
