@@ -21,15 +21,16 @@ const GUIDES: Record<string, Guide> = {
     <>Under Authentication, keep <strong>Sign in now</strong>.</>,
     ...(clientId ? [<>Under OAuth client, choose <strong>Use your own OAuth client</strong> and enter this client ID. Leave the secret and request headers empty.{clientId}</>] : []),
     <>Save, then press <strong>Connect</strong>. Claude opens an ealana page: check your account and choose <strong>Allow read-only jobs access</strong>.</>] },
-  chatgpt: { name: "ChatGPT", who: "ChatGPT allows this only in Business, Enterprise or Edu workspaces, and an admin may need to turn it on.", steps: address => [
-    <>In ChatGPT on the web, open <strong>Plugins</strong>, press the plus button and choose <strong>Add custom MCP server</strong>.</>,
+  chatgpt: { name: "ChatGPT", who: "ChatGPT offers this on some plans. If you don't see Add custom MCP server, your plan or workspace doesn't allow it yet.", steps: address => [
+    <>In ChatGPT on the web, open <strong>Plugins</strong>, press <strong>Add</strong> and choose <strong>Add custom MCP server</strong>.</>,
     <>Name it <strong>ealana</strong> and, under Connection, paste this address:{address}</>,
-    <>Read ChatGPT's warning, tick the box, then choose <strong>Create as a plugin</strong>.</>,
-    <>When the ealana page opens, check your account and choose <strong>Allow read-only jobs access</strong>.</>] },
-  gemini: { name: "Gemini", who: "Google offers this only to adults in the US, in English, on a personal Google account.", steps: address => [
-    <>On gemini.google.com, open <strong>Settings</strong>, then <strong>Connected Apps</strong>.</>,
-    <>Under Custom apps, choose <strong>Add a custom app</strong> and paste this address:{address}</>,
-    <>Press <strong>Next</strong>. When the ealana page opens, check your account and choose <strong>Allow read-only jobs access</strong>.</>] },
+    <>Leave Authentication on <strong>OAuth</strong>. Read ChatGPT's warning, tick the box, then choose <strong>Create as a plugin</strong>.</>,
+    <>Press <strong>Continue to ealana</strong>. On the ealana page, check your account and choose <strong>Allow read-only jobs access</strong>.</>] },
+  gemini: { name: "Gemini", who: "Google offers this on some accounts. If you don't see Custom under Connectors, it isn't available for your account yet.", steps: address => [
+    <>On gemini.google.com, open <strong>Customise</strong>, then <strong>Connectors</strong>, and press <strong>Custom</strong>.</>,
+    <>Paste this address and press <strong>Next</strong>:{address}</>,
+    <>Read Google's notice, tick the box, then press <strong>Connect</strong>.</>,
+    <>Google shows <strong>Link your Google Account</strong>: continue. If an ealana page opens, check your account and choose <strong>Allow read-only jobs access</strong>.</>] },
 };
 
 export function ConnectAssistant({ userId, spark, onReview }: { userId: number; spark: SparkProfileRead | undefined;
@@ -46,6 +47,14 @@ export function ConnectAssistant({ userId, spark, onReview }: { userId: number; 
   // A newly published profile (a link just added, say) can change the answer.
   const version = spark?.profileVersion;
   useEffect(() => { if (version && access.data?.eligible === false) void access.refetch(); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Connecting happens in another tab or app. Coming back here re-reads the list.
+  const listed = access.data !== undefined && access.data !== null;
+  useEffect(() => {
+    if (!listed) return;
+    const again = () => { if (document.visibilityState === "visible") void connections.refetch(); };
+    window.addEventListener("focus", again); document.addEventListener("visibilitychange", again);
+    return () => { window.removeEventListener("focus", again); document.removeEventListener("visibilitychange", again); };
+  }, [listed]); // eslint-disable-line react-hooks/exhaustive-deps
   async function disconnect(id: string) {
     if (disconnecting) return; setDisconnecting(id); setMessage("Disconnecting…");
     try {
