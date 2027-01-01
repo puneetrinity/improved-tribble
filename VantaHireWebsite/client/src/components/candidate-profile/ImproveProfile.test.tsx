@@ -165,8 +165,10 @@ describe("connecting an assistant", () => {
   });
   it("shows each one's own steps and who can use it, without Claude's client id", async () => {
     api({ ...ready, assistants: ["claude", "chatgpt", "gemini", "other"] }); await render(<ConnectAssistant userId={1} spark={spark()} onReview={vi.fn()} />);
-    await click("ChatGPT"); expect(text()).toContain("Add custom MCP server"); expect(text()).toContain("Business, Enterprise or Edu"); expect(text()).not.toContain("claude-web");
-    await click("Gemini"); expect(text()).toContain("Add a custom app"); expect(text()).toContain("in the US");
+    await click("ChatGPT"); expect(text()).toContain("Add custom MCP server"); expect(text()).toContain("Continue to ealana");
+    expect(text()).not.toContain("Business, Enterprise or Edu"); expect(text()).toContain("your plan or workspace"); expect(text()).not.toContain("claude-web");
+    await click("Gemini"); expect(text()).toContain("Customise"); expect(text()).toContain("Connectors"); expect(text()).toContain("Link your Google Account");
+    expect(text()).not.toContain("in the US"); expect(text()).not.toContain("Connected Apps");
   });
   it("someone published without LinkedIn connects like anyone else, with no LinkedIn prompt", async () => {
     const bare = { ...DOC, linkedinUrl: null }; api(ready);
