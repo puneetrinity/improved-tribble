@@ -144,7 +144,7 @@ export function registerCandidateResumeRoutes(app: Express, csrfProtection: Midd
 export function registerCandidateProfileRoutes(app: Express, csrfProtection: Middleware): void {
   registerJobsInteraction(app,requireVerifiedCandidate,csrfProtection,{owner:a=>profiles.owner(a),read:readSparkProfile},
     ()=>process.env.JOBS_MCP_ACCESS_ENABLED==='true'&&profileEnabled()&&sparkEnabled(),id=>jobsAccountStorage.getUser(id),
-    nonceClaim(pool));
+    nonceClaim({connect:()=>pool.connect()}));
   registerJobsAccessRoutes(app,requireVerifiedCandidate,{owner:a=>profiles.owner(a),read:readSparkProfile},
     ()=>process.env.JOBS_MCP_ACCESS_ENABLED==='true'&&profileEnabled()&&sparkEnabled(),
     ()=>process.env.JOBS_MCP_RESOURCE_URL);
