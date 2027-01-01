@@ -44,7 +44,7 @@ describe.skipIf(!socket)('foundation actual Flow release and runtime authority',
   const first=await runReleaseMigration({migrationsDir,creds,connect:()=>connect(owner)});
   expect(first.applied).toHaveLength(mode==='fresh'?35:10);
   {const c=await connect(owner);try{console.log('source catalogue digest',mode,(await c.query(SOURCE_CATALOG_SQL,[owner,[...SOURCE_RUNTIME_FUNCTIONS]])).rows[0].digest);}finally{await c.end();}}
-  {const c=await connect(owner);try{console.log('jobs readiness catalogue digest',mode,(await c.query(JOBS_READINESS_CATALOG_SQL,[runtime,[...JOBS_READINESS_FUNCTIONS],[...JOBS_READINESS_TABLES]])).rows[0].digest);}finally{await c.end();}}
+  {const c=await connect(owner);try{console.log('jobs readiness catalogue digest',mode,(await c.query(JOBS_READINESS_CATALOG_SQL,[owner,[...JOBS_READINESS_FUNCTIONS],[...JOBS_READINESS_TABLES]])).rows[0].digest);}finally{await c.end();}}
   await provisionRuntimeRole({migrateUrl:url(owner),runtimeUrl:url(runtime),runtimeRole:runtime,
     expectedTargetId:target,connectMigration:()=>connect(owner),connectRuntime:()=>connect(runtime)});
   const replay=await runReleaseMigration({migrationsDir,creds,connect:()=>connect(owner)});
