@@ -107,7 +107,7 @@ if(!FOUNDATION_PRIVILEGE_SQL.startsWith(FOUNDATION_PRIVILEGE_ANCHOR)||!FOUNDATIO
 const FOUNDATION_TABLE_FACTS=FOUNDATION_CATALOG_SQL.slice(FOUNDATION_CATALOG_SQL.indexOf("'tables',")+"'tables',".length,FOUNDATION_CATALOG_SQL.indexOf(",\n 'routines'"));
 if(!FOUNDATION_TABLE_FACTS.startsWith('(SELECT jsonb_agg(jsonb_build_array(c.relname,')||!FOUNDATION_TABLE_FACTS.endsWith('FROM relations c)'))throw Error('foundation_table_facts_sql_drift');
 /** Pinned definition of the nonce table and the claim routine. A changed routine body, column, constraint, index or policy changes it. */
-export const JOBS_READINESS_CATALOG_MD5='pending-first-hosted-run';
+export const JOBS_READINESS_CATALOG_MD5='04ded2077232e7c3269e529e3afef512';
 export const JOBS_READINESS_CATALOG_SQL=`WITH relations AS (
  SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname='public' AND c.relname=ANY($3::text[]) AND c.relkind IN ('r','p','v','m','f')
