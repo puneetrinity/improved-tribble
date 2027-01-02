@@ -895,7 +895,7 @@
     },
     {
       "file": "server/candidate-privacy/surfaces.json",
-      "sha256": "d0fe421c6fcf21d75c64773dc65fe89513de53191fcf46351efc099c381da95d"
+      "sha256": "18fa7a3c059c23ed95d849754030353517f7a55d1e8bd7761fda27df75cb8f59"
     },
     {
       "file": "server/lib/__tests__/applicationReadAuthorization.test.ts",
@@ -1055,15 +1055,15 @@
     },
     {
       "file": "server/schema-migrations/checksums.lock",
-      "sha256": "38c37be7e8a5f9dabd1948063ca1ff7bc4936f671cd2ca232558529955d18bf7"
+      "sha256": "c4847abbcc6c18b455989d354b7b310f6b48c727ae070291abc792504ec92285"
     },
     {
       "file": "server/schema-control/__tests__/schemaControl.pg.test.ts",
-      "sha256": "5e5b0bceb0d50b381f202f1450147d41f3b5d7becb24ded69933f4bd9d2fc3a8"
+      "sha256": "73c8c6e669e4836c51fcf019523b0204027e7242eaef8b6ea0bb6b57a9943f5e"
     },
     {
       "file": "server/schema-control/__tests__/schemaGuard.test.ts",
-      "sha256": "523bcf768a24ab15fc9043d0edb6bb2604601da85af96674c0854161ac3a0223"
+      "sha256": "89f786896ae38f1d1bfcb645abd8093431b8dfb4b7958ad37dcbcc1b0f86a3d1"
     },
     {
       "file": "server/lib/scopedFinancialAdminPublicAuthorization.ts",

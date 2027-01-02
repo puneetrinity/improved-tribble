@@ -14,7 +14,7 @@ import {
   safeTargetFingerprint,
   TargetIdentityError,
 } from "../targetIdentity";
-import {
+import { JOBS_READINESS_CATALOG_MD5,
   assertSchemaReady,
   FLOW_CRITICAL_POSTCONDITIONS,
   SchemaNotReadyError,
@@ -307,6 +307,38 @@ describe("read-only readiness", () => {
     expect(observedSql).toContain("decision_projection_outbox_truncate_append_only");
     expect(observedSql.trimStart()).toMatch(/^SELECT\b/i);
     await expect(check({ query: async () => ({ rows: [{ ok: false }] }) })).resolves.toBe(false);
+  });
+
+  it("requires the jobs-readiness replay store to be owner-only with one runtime routine", async () => {
+    const check = FLOW_CRITICAL_POSTCONDITIONS.find(
+      (postcondition) => postcondition.name === "Jobs readiness replay store is owner-only with one runtime routine",
+    )!.check;
+    const seen: { text: string; params?: readonly unknown[] }[] = [];
+    const pg = (present: boolean, privileges: unknown, digest: unknown = JOBS_READINESS_CATALOG_MD5): PgLike => ({
+      async query(text: string, params?: readonly unknown[]) {
+        seen.push({ text, params });
+        if (text.includes("current_user AS role")) return { rows: [{ role: "flow_runtime" }] };
+        if (text.includes("to_regclass('public.jobs_readiness_nonces')")) return { rows: [{ present: present ? "jobs_readiness_nonces" : null }] };
+        return { rows: [{ digest, privileges }] };
+      },
+    });
+    await expect(check(pg(true, true))).resolves.toBe(true);
+    const catalog = seen.at(-1)!;
+    expect(catalog.params).toEqual(["flow_runtime", ["flow_jobs_readiness_nonce_claim(text)"], ["jobs_readiness_nonces"]]);
+    expect(catalog.text.trimStart()).toMatch(/^WITH relations AS/);
+    expect(catalog.text).not.toMatch(/\b(INSERT INTO|UPDATE |DELETE FROM|GRANT |REVOKE )/);
+    for (const anchor of ["c.relname=ANY($3::text[])", "p.proname LIKE 'flow_jobs_readiness_%'", "NOT c.relforcerowsecurity",
+      "NOT p.prosecdef", "has_table_privilege($1,c.oid,v.privilege)", "has_any_column_privilege($1,c.oid,v.privilege)",
+      "has_function_privilege($1,p.oid,'EXECUTE') IS DISTINCT FROM (p.oid::regprocedure::text=ANY($2::text[]))", "a.is_grantable"])
+      expect(catalog.text).toContain(anchor);
+    expect(catalog.text.endsWith(" AS privileges")).toBe(true);
+    // Missing objects, a refused catalog answer or anything but true fail closed at startup.
+    await expect(check(pg(false, true))).resolves.toBe(false);
+    for (const answer of [false, null, undefined, "true"]) await expect(check(pg(true, answer))).resolves.toBe(false);
+    // Correct permissions around a changed definition still fail: the digest is pinned.
+    for (const digest of ["0".repeat(32), "", null, 0]) await expect(check(pg(true, true, digest))).resolves.toBe(false);
+    expect(catalog.text).toContain("pg_get_functiondef(p.oid)");
+    expect(catalog.text).toContain(") AS digest,");
   });
 
   it("checks the delivery relation, three fenced functions, and exact runtime ACL read-only", async () => {

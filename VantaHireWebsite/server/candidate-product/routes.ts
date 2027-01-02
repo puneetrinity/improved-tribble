@@ -1,6 +1,7 @@
 import type { Express, NextFunction, Request, Response } from 'express';
 import {registerJobsAccessRoutes} from '../jobs-access/routes';
 import {registerJobsInteraction} from '../jobs-access/interaction';
+import {nonceClaim} from '../jobs-access/replay';
 import {storage as jobsAccountStorage} from '../storage';
 import { requireVerifiedCandidate } from '../auth';
 import { pool } from '../db';
@@ -142,7 +143,8 @@ export function registerCandidateResumeRoutes(app: Express, csrfProtection: Midd
 }
 export function registerCandidateProfileRoutes(app: Express, csrfProtection: Middleware): void {
   registerJobsInteraction(app,requireVerifiedCandidate,csrfProtection,{owner:a=>profiles.owner(a),read:readSparkProfile},
-    ()=>process.env.JOBS_MCP_ACCESS_ENABLED==='true'&&profileEnabled()&&sparkEnabled(),id=>jobsAccountStorage.getUser(id));
+    ()=>process.env.JOBS_MCP_ACCESS_ENABLED==='true'&&profileEnabled()&&sparkEnabled(),id=>jobsAccountStorage.getUser(id),
+    nonceClaim({connect:()=>pool.connect()}));
   registerJobsAccessRoutes(app,requireVerifiedCandidate,{owner:a=>profiles.owner(a),read:readSparkProfile},
     ()=>process.env.JOBS_MCP_ACCESS_ENABLED==='true'&&profileEnabled()&&sparkEnabled(),
     ()=>process.env.JOBS_MCP_RESOURCE_URL);
