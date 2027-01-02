@@ -45,6 +45,30 @@ test('a claim that never answers is abandoned at the overall limit and its conne
  await assert.rejects(nonceClaim(p,{acquireMs:1000,statementMs:2000,totalMs:20})(N),/replay_claim_timeout/);
  assert.equal(Date.now()-started<500,true);assert.deepEqual(p.released,[true]);
 });
+test('the overall limit covers waiting for a connection and running the claim together',async()=>{
+ // 40 ms to get a connection, then a claim that takes 40 ms: 80 ms in all against a 60 ms limit.
+ // Each part alone fits; only a limit that starts before the connection is asked for catches the sum.
+ const seen:string[]=[];const released:(boolean|Error|undefined)[]=[];
+ const client={query:async(text:string)=>{seen.push(text);if(text.startsWith('SELECT'))await new Promise(r=>setTimeout(r,40));return {rows:[{result:true}]};},release:(d?:boolean|Error)=>{released.push(d);}};
+ const p={connect:()=>new Promise<typeof client>(r=>setTimeout(()=>r(client),40))};
+ const started=Date.now();
+ await assert.rejects(nonceClaim(p,{acquireMs:1000,statementMs:2000,totalMs:60})(N),/replay_claim_timeout/);
+ const took=Date.now()-started;assert.equal(took>=55&&took<78,true,`took ${took} ms`);
+ assert.deepEqual(released,[true]);assert.equal(seen.includes('COMMIT'),false);
+});
+test('a connection that takes the whole overall limit is handed back and the claim never starts',async()=>{
+ const p=pool(rows([{result:true}]),60);const started=Date.now();
+ await assert.rejects(nonceClaim(p,{acquireMs:1000,statementMs:2000,totalMs:20})(N),/replay_claim_timeout/);
+ assert.equal(Date.now()-started<50,true);
+ await new Promise(r=>setTimeout(r,80));
+ assert.deepEqual(p.released,[undefined]);assert.deepEqual(p.seen,[]);
+});
+test('the statement limit handed to the database never exceeds the time left',async()=>{
+ const p=pool(rows([{result:true}]),30);
+ assert.equal(await nonceClaim(p,{acquireMs:1000,statementMs:2000,totalMs:500})(N),true);
+ const ms=Number(/statement_timeout=(\d+)/.exec(p.seen[0]![0])![1]);
+ assert.equal(ms>=1&&ms<=470,true,`statement limit ${ms}`);
+});
 test('nonsense limits are refused when the claim is built',()=>{
  for(const bad of [0,-1,1.5,Number.NaN])assert.throws(()=>nonceClaim(pool(rows([])),{acquireMs:bad,statementMs:1,totalMs:1}),/invalid_claim_limits/);
 });
